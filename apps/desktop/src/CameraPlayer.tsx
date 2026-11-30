@@ -20,15 +20,20 @@ export function CameraPlayer({
     const element = video.current;
     if (!element) return;
     let stopped = false;
+    let failed = false;
     let peer: RTCPeerConnection | undefined;
     let resource: string | undefined;
     let authorization: string | undefined;
+    // ponytail: One 30-second startup ceiling; add recovery only in 3-04c.
+    const startupTimer = setTimeout(() => fail(), 30_000);
     const requestId = crypto.randomUUID();
     const abort = new AbortController();
     const cleanup = () => {
+      clearTimeout(startupTimer);
       abort.abort();
       const closingPeer = peer;
       peer = undefined;
+      closingPeer?.getReceivers().forEach((receiver) => receiver.track?.stop());
       const stream = element.srcObject;
       if (stream instanceof MediaStream)
         stream.getTracks().forEach((track) => track.stop());
@@ -48,22 +53,30 @@ export function CameraPlayer({
       } else closingPeer?.close();
     };
     const fail = () => {
-      if (!stopped) {
+      if (!stopped && !failed) {
+        failed = true;
         cleanup();
         setState('error');
       }
     };
+    const playing = () => {
+      if (!stopped && !failed) {
+        clearTimeout(startupTimer);
+        setState('playing');
+      }
+    };
     element.addEventListener('error', fail);
+    element.addEventListener('playing', playing);
     setState('loading');
     void (async () => {
       try {
         const session = await bridge.issuePlayback(mapId, cameraId, requestId);
-        if (stopped) return;
+        if (stopped || failed) return;
         authorization = `Basic ${btoa(`${session.authUsername}:${session.accessToken}`)}`;
         peer = new RTCPeerConnection();
         peer.addTransceiver('video', { direction: 'recvonly' });
         peer.ontrack = (event) => {
-          if (stopped) return;
+          if (stopped || failed) return;
           element.srcObject =
             event.streams[0] || new MediaStream([event.track]);
           void element.play().catch(fail);
@@ -96,7 +109,7 @@ export function CameraPlayer({
             peer?.addEventListener('icegatheringstatechange', finish);
             abort.signal.addEventListener('abort', finish, { once: true });
           });
-        if (stopped) return;
+        if (stopped || failed) return;
         const signal = AbortSignal.any([
           abort.signal,
           AbortSignal.timeout(15_000),
@@ -120,10 +133,11 @@ export function CameraPlayer({
           resource = url.href;
         }
         const answer = await readBoundedText(response, 32_768, signal);
-        if (stopped) throw new Error();
+        if (stopped || failed) throw new Error();
         await peer.setRemoteDescription({ type: 'answer', sdp: answer });
       } catch (error) {
-        if (stopped) return;
+        if (stopped || failed) return;
+        failed = true;
         cleanup();
         setState(
           error instanceof Error &&
@@ -136,6 +150,7 @@ export function CameraPlayer({
     return () => {
       stopped = true;
       element.removeEventListener('error', fail);
+      element.removeEventListener('playing', playing);
       void bridge.cancelPlayback(requestId).catch(() => undefined);
       cleanup();
     };
@@ -148,7 +163,6 @@ export function CameraPlayer({
         muted
         autoPlay
         playsInline
-        onPlaying={() => setState('playing')}
         aria-label="CCTV langsung"
       />
       <span role="status">
