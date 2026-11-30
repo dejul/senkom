@@ -50,8 +50,8 @@ export function CameraCarousel({
   const [hidden, setHidden] = useState(document.hidden);
   const [focused, setFocused] = useState<Camera | null>(null);
   const visible = cameraPage(cameras, page, slots);
-  const playerCamera =
-    playback && mapId ? cameras.find((camera) => camera.enabled) : null;
+  // ponytail: Visible page owns players; add prewarm only if measured startup requires it.
+  const streaming = playback && mapId && !hidden;
   useEffect(() => {
     const element = strip.current;
     if (!element) return;
@@ -80,7 +80,6 @@ export function CameraCarousel({
       hover ||
       focusInside ||
       focused ||
-      playerCamera ||
       hidden ||
       visible.pages <= 1
     )
@@ -95,7 +94,6 @@ export function CameraCarousel({
     hover,
     focusInside,
     focused,
-    playerCamera,
     hidden,
     visible.pages,
     profile.carouselIntervalMs,
@@ -113,7 +111,12 @@ export function CameraCarousel({
     >
       <div className="cctv-heading">
         <h2>
-          CCTV <span>{playerCamera ? 'SATU STREAM' : 'PREVIEW DEMO'}</span>
+          CCTV{' '}
+          <span>
+            {streaming && visible.items.some((camera) => camera.enabled)
+              ? 'STREAM AKTIF'
+              : 'PREVIEW DEMO'}
+          </span>
         </h2>
         <div className="carousel-controls">
           <span aria-live="polite">
@@ -153,7 +156,7 @@ export function CameraCarousel({
             aria-label={`Fokus ${camera.code}`}
             onClick={() => setFocused(camera)}
           >
-            {playerCamera?.id === camera.id && mapId ? (
+            {streaming && mapId && camera.enabled ? (
               <CameraPlayer
                 bridge={window.senkomViewer}
                 mapId={mapId}
@@ -173,7 +176,8 @@ export function CameraCarousel({
         >
           <CameraTile camera={focused} focused />
           <p>
-            {playerCamera?.id === focused.id
+            {streaming &&
+            visible.items.some((camera) => camera.id === focused.id)
               ? 'Stream aktif pada panel CCTV.'
               : 'Slot ini belum memiliki player.'}
           </p>

@@ -24,6 +24,9 @@ app.once('browser-window-created', (_event, window) => {
           await new Promise(resolve => setTimeout(resolve, 100));
         }
         if (!button) return { error: document.body.innerText.slice(-500), url: location.href };
+        const pause = document.querySelector('.carousel-controls button[aria-pressed="false"]');
+        if (!pause) return { error: 'Carousel pause control absent' };
+        pause.click();
         button.click();
         const deadline = Date.now() + 35000;
         while (Date.now() < deadline) {
@@ -72,12 +75,11 @@ app.once('browser-window-created', (_event, window) => {
       const removed = await window.webContents.executeJavaScript(`(async () => {
         document.querySelector('[aria-label="Kamera berikutnya"]').click();
         await new Promise(resolve => setTimeout(resolve, 300));
-        return document.querySelectorAll('.camera-player video').length;
+        return [...document.querySelectorAll('.camera-player')].map(player => player.dataset.cameraId);
       })()`);
-      assert.equal(
-        removed,
-        0,
-        'Player remains mounted after camera page change',
+      assert.ok(
+        !removed.includes(process.env.SENKOM_GATEWAY_CAMERA_ID),
+        'Previous camera player remains mounted after page change',
       );
       for (let attempt = 0; attempt < 30 && !deleteStatuses.length; attempt++)
         await new Promise((resolve) => globalThis.setTimeout(resolve, 100));
