@@ -1024,6 +1024,19 @@ try {
     status: 'PASS',
     detail: unsupportedResult.message,
   });
+  if (process.env.SENKOM_DESKTOP_PLAYBACK_E2E === '1') {
+    const desktop = await run(
+      process.execPath,
+      [resolve(root, 'scripts/phase3-electron-playback.mjs')],
+      90_000,
+      false,
+      { ...process.env, SENKOM_DESKTOP_SCENARIO: 'unsupported-codec' },
+    );
+    record('Electron unsupported codec preserves map and renders no video', {
+      status: 'PASS',
+      detail: desktop.stdout.trim(),
+    });
+  }
   await stopPublisher();
 
   assert.equal(

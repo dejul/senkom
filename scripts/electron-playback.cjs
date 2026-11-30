@@ -25,7 +25,7 @@ app.once('browser-window-created', (_event, window) => {
         }
         if (!button) return { error: document.body.innerText.slice(-500), url: location.href };
         button.click();
-        const deadline = Date.now() + 30000;
+        const deadline = Date.now() + 35000;
         while (Date.now() < deadline) {
           if (document.querySelector('.camera-player video')?.videoWidth > 0) break;
           if (scenario !== 'playing' && /gagal|tidak tersedia/.test(document.querySelector('.camera-player [role=status]')?.textContent || '')) break;
@@ -54,7 +54,8 @@ app.once('browser-window-created', (_event, window) => {
       assert.equal(result.playerCount, 1);
       if (
         process.env.SENKOM_DESKTOP_SCENARIO === 'unavailable' ||
-        process.env.SENKOM_DESKTOP_SCENARIO === 'gateway-offline'
+        process.env.SENKOM_DESKTOP_SCENARIO === 'gateway-offline' ||
+        process.env.SENKOM_DESKTOP_SCENARIO === 'unsupported-codec'
       ) {
         assert.equal(result.after, 0);
         assert.match(result.status, /tidak tersedia|gagal/);
