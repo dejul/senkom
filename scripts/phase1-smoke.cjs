@@ -183,7 +183,14 @@ async function verifyPhase1(window, artifacts) {
   );
   await click('.camera-button');
   await waitFor(
-    "document.querySelector('dialog[open]')?.textContent.includes('TIDAK ADA STREAM')",
+    "document.querySelector('.camera-button-focused')?.textContent.includes('TIDAK ADA STREAM')",
+  );
+  assert.equal(
+    await js("document.querySelector('.cctv-heading h2 span').textContent"),
+    'FOKUS ' +
+      (await js(
+        "document.querySelector('.camera-button-focused .camera-label strong').textContent",
+      )),
   );
   await delay(3200);
   assert.equal(
@@ -192,7 +199,7 @@ async function verifyPhase1(window, artifacts) {
     ),
     selectedCamera,
   );
-  await click('[aria-label="Tutup dialog"]');
+  await click('.carousel-controls button');
   assert.equal(
     await js(
       "document.querySelector('.camera-strip [data-camera-id]').dataset.cameraId",

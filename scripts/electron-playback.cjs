@@ -6,10 +6,12 @@ app.once('browser-window-created', (_event, window) => {
   window.show = () => undefined;
   window.webContents.setBackgroundThrottling(false);
   const deleteStatuses = [];
+  const postStatuses = [];
   window.webContents.session.webRequest.onCompleted(
     { urls: ['http://127.0.0.1:8889/*'] },
     (details) => {
       if (details.method === 'DELETE') deleteStatuses.push(details.statusCode);
+      if (details.method === 'POST') postStatuses.push(details.statusCode);
     },
   );
   window.webContents.once('did-finish-load', () => {
@@ -72,6 +74,53 @@ app.once('browser-window-created', (_event, window) => {
       assert.ok(result.readyState >= 2 && !result.paused && result.muted);
       assert.ok(result.after > result.before && result.callbacks > 0);
       assert.match(result.status, /LANGSUNG/);
+      assert.ok(postStatuses.length > 0, 'WHEP session POST absent');
+      const postsBeforeFocus = postStatuses.length;
+      const focus = await window.webContents.executeJavaScript(`(async () => {
+        const page = () => document.querySelector('.carousel-controls span')?.textContent.trim();
+        const pause = () => document.querySelector('.carousel-controls button[aria-pressed]');
+        const video = document.querySelector('.camera-player video');
+        const beforePage = page();
+        pause().click();
+        document.querySelector('[aria-label^="Fokus "]').click();
+        await new Promise(resolve => setTimeout(resolve, 0));
+        const focusedCamera = document.querySelector('.camera-button-focused .camera-player')?.dataset.cameraId;
+        const beforeFrames = video.getVideoPlaybackQuality().totalVideoFrames;
+        await new Promise(resolve => setTimeout(resolve, 3500));
+        const duringPage = page();
+        const afterFrames = video.getVideoPlaybackQuality().totalVideoFrames;
+        const focusedCount = document.querySelectorAll('.camera-player').length;
+        const focusedPaused = pause().getAttribute('aria-pressed');
+        document.querySelector('.carousel-controls button').click();
+        await new Promise(resolve => setTimeout(resolve, 0));
+        const restoredPage = page();
+        const restoredPaused = pause().getAttribute('aria-pressed');
+        pause().click();
+        document.querySelector('[aria-label^="Fokus "]').click();
+        await new Promise(resolve => setTimeout(resolve, 0));
+        document.querySelector('.carousel-controls button').click();
+        await new Promise(resolve => setTimeout(resolve, 0));
+        const manualPauseRestored = pause().getAttribute('aria-pressed');
+        pause().click();
+        return { beforePage, duringPage, restoredPage, focusedCamera,
+          beforeFrames, afterFrames, focusedCount, focusedPaused, restoredPaused,
+          manualPauseRestored, sameVideo: document.querySelector('.camera-player video') === video,
+          mapPresent: !!document.querySelector('.map-canvas, canvas, svg') };
+      })()`);
+      assert.equal(focus.focusedCamera, process.env.SENKOM_GATEWAY_CAMERA_ID);
+      assert.equal(focus.duringPage, focus.beforePage);
+      assert.equal(focus.restoredPage, focus.beforePage);
+      assert.equal(focus.focusedCount, 1);
+      assert.equal(focus.focusedPaused, 'false');
+      assert.equal(focus.restoredPaused, 'false');
+      assert.equal(focus.manualPauseRestored, 'true');
+      assert.ok(focus.sameVideo && focus.mapPresent);
+      assert.ok(focus.afterFrames > focus.beforeFrames, JSON.stringify(focus));
+      assert.equal(
+        postStatuses.length,
+        postsBeforeFocus,
+        'Focus created duplicate WHEP session',
+      );
       const removed = await window.webContents.executeJavaScript(`(async () => {
         document.querySelector('[aria-label="Kamera berikutnya"]').click();
         await new Promise(resolve => setTimeout(resolve, 300));
@@ -88,8 +137,20 @@ app.once('browser-window-created', (_event, window) => {
         deleteStatuses.some((status) => status < 400),
         `WHEP DELETE failed: ${deleteStatuses.join(',')}`,
       );
+      const autoPage = await window.webContents
+        .executeJavaScript(`(async () => {
+        const page = () => document.querySelector('.carousel-controls span')?.textContent.trim();
+        const before = page();
+        await new Promise(resolve => setTimeout(resolve, 3500));
+        return { before, after: page() };
+      })()`);
+      assert.notEqual(
+        autoPage.after,
+        autoPage.before,
+        'Carousel did not resume paging',
+      );
       console.log(
-        `PASS Electron ${result.width}x${result.height} readyState=${result.readyState} frames=${result.before}-${result.after} rendered=${result.callbacks} muted=${result.muted} whepDelete=${deleteStatuses.join(',')}`,
+        `PASS Electron ${result.width}x${result.height} readyState=${result.readyState} frames=${result.before}-${result.after} rendered=${result.callbacks} muted=${result.muted} focusFrames=${focus.beforeFrames}-${focus.afterFrames} focusPage=${focus.duringPage} restoredPage=${focus.restoredPage} autoPage=${autoPage.before}-${autoPage.after} whepDelete=${deleteStatuses.join(',')}`,
       );
       app.exit(0);
     })().catch((error) => {

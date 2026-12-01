@@ -1,5 +1,13 @@
 # Checkpoint Phase 3
 
+## 3-04b focused camera pause and restore (2026-12-01)
+
+Status: **WIP — LOCAL ACCEPTANCE PASS; EXACT-HEAD CI, OWNER REVIEW, MANUAL MERGE AND POSTMERGE VERIFICATION PENDING**. Branch `feature/phase-3-04b` starts at verified 3-04a merge `f5e822bf95aa1fbb6894d2e5653b346fe64c116f`; local `main` fast-forwarded to that SHA. 3-04a VERIFIED — CLOSED; 3-04c and parent 3-04 NOT STARTED; Phase 3 WIP.
+
+Focus keeps selected keyed tile/player in the carousel, hides other tiles, and leaves the map usable. Automatic paging stops while focused; video does not pause. Exit restores previous page and manual pause state; automatic paging resumes subject to existing hover/focus/visibility gates. Disabled cameras show placeholder without playback; offline and hidden states unmount player. Fresh owned synthetic runtime `npm run test:parent3-02:e2e` exit 0 with bounded 420-second gateway child deadline: 10/10 integrated stages PASS, two gateway runs each 17 PASS/one retained MediaMTX HTTP 500 WARN. Electron 1280×720, muted, frames 2→77, focused frames 77→164, page 1/2 held and restored, automatic page 2/2→1/2, WHEP DELETE 200; selected video/player and WHEP POST count stayed stable across repeated focus transitions. Owned gateway and MySQL cleanup PASS. Initial 300-second gateway child deadline run exited 1 after its second gateway completed; failed run is not acceptance evidence.
+
+Focused protected harness and updated Desktop smoke PASS; existing 3-04a/viewer tests 7/7, full Vitest 293/293, policy 51/51, PHPUnit 157 tests/4,404 assertions/zero skipped, HTTP smoke 2/2, lint, PHP lint, build/contracts/typecheck, and Desktop smoke PASS. PHP 8.4.26 Composer strict validation, full/production locked audits, platform check and npm production audit exit 0; zero advisories/vulnerabilities. [Acceptance matrix and limits](phase-3-verification.md#3-04b-focused-camera-pause-and-restore-2026-12-01). Changed protected `scripts/electron-playback.cjs` and `scripts/phase1-smoke.cjs` require actual owner review and manual merge. Multi-camera concurrency, document-hide DELETE runtime, sustained resource performance, operational CCTV and physical four-monitor UAT remain NOT RUN.
+
 ## 3-04a carousel visible-only stream lifecycle (2026-11-30)
 
 Status: **WIP — LOCAL ACCEPTANCE PASS; PR CI, OWNER REVIEW, MANUAL MERGE AND POSTMERGE VERIFICATION PENDING**. Branch `feature/phase-3-04a` starts at parent 3-03 closure merge `630e82680a753b1654908147fa965df326dda2e6`, tree `a840a33e2452eebd638eac20d3c5bac654b18233`. Parent 3-03 **VERIFIED — CLOSED** through PR #87 owner ACCEPT, manual merge and [exact-merge-SHA CI](https://github.com/dejul/senkom/actions/runs/46393932010) 16/16 PASS, zero skipped. 3-04b/c and parent 3-04 NOT STARTED; Phase 3 WIP.
