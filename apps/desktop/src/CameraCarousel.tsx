@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react';
 import type { Camera } from '@senkom/shared-types';
 import type { ViewProfile } from '@senkom/shared-types/viewer';
 import { cameraPage } from './map-model';
-import { Modal } from './Modal';
 import { CameraPlayer } from './CameraPlayer';
 
 export function CameraTile({
@@ -48,8 +47,10 @@ export function CameraCarousel({
   const [hover, setHover] = useState(false);
   const [focusInside, setFocusInside] = useState(false);
   const [hidden, setHidden] = useState(document.hidden);
-  const [focused, setFocused] = useState<Camera | null>(null);
+  const [selected, setSelected] = useState<Camera | null>(null);
   const visible = cameraPage(cameras, page, slots);
+  const focused = selected && cameras.includes(selected) ? selected : null;
+  const shown = focused ? [focused] : visible.items;
   // ponytail: Visible page owns players; add prewarm only if measured startup requires it.
   const streaming = playback && mapId && !hidden;
   useEffect(() => {
@@ -113,18 +114,25 @@ export function CameraCarousel({
         <h2>
           CCTV{' '}
           <span>
-            {streaming && visible.items.some((camera) => camera.enabled)
-              ? 'STREAM AKTIF'
-              : 'PREVIEW DEMO'}
+            {focused
+              ? `FOKUS ${focused.code}`
+              : streaming && visible.items.some((camera) => camera.enabled)
+                ? 'STREAM AKTIF'
+                : 'PREVIEW DEMO'}
           </span>
         </h2>
         <div className="carousel-controls">
+          {focused && (
+            <button type="button" onClick={() => setSelected(null)}>
+              Kembali ke carousel
+            </button>
+          )}
           <span aria-live="polite">
             {visible.page + 1} / {visible.pages}
           </span>
           <button
             type="button"
-            disabled={visible.pages <= 1}
+            disabled={!!focused || visible.pages <= 1}
             aria-label="Kamera sebelumnya"
             onClick={() => setPage(visible.page - 1)}
           >
@@ -139,7 +147,7 @@ export function CameraCarousel({
           </button>
           <button
             type="button"
-            disabled={visible.pages <= 1}
+            disabled={!!focused || visible.pages <= 1}
             aria-label="Kamera berikutnya"
             onClick={() => setPage(visible.page + 1)}
           >
@@ -148,13 +156,19 @@ export function CameraCarousel({
         </div>
       </div>
       <div ref={strip} className="camera-strip" data-testid="camera-strip">
-        {visible.items.map((camera) => (
+        {shown.map((camera) => (
           <button
-            className="camera-button"
+            className={`camera-button ${focused ? 'camera-button-focused' : ''}`}
             type="button"
             key={camera.id}
-            aria-label={`Fokus ${camera.code}`}
-            onClick={() => setFocused(camera)}
+            aria-label={
+              focused
+                ? `Kamera ${camera.code} dalam fokus`
+                : `Fokus ${camera.code}`
+            }
+            onClick={() => {
+              if (!focused) setSelected(camera);
+            }}
           >
             {streaming && mapId && camera.enabled ? (
               <CameraPlayer
@@ -169,20 +183,6 @@ export function CameraCarousel({
         ))}
         {!cameras.length && <p>Tidak ada kamera pada snapshot ini.</p>}
       </div>
-      {focused && (
-        <Modal
-          title={`${focused.code} / Placeholder DEMO`}
-          onClose={() => setFocused(null)}
-        >
-          <CameraTile camera={focused} focused />
-          <p>
-            {streaming &&
-            visible.items.some((camera) => camera.id === focused.id)
-              ? 'Stream aktif pada panel CCTV.'
-              : 'Slot ini belum memiliki player.'}
-          </p>
-        </Modal>
-      )}
     </section>
   );
 }

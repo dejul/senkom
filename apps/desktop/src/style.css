@@ -402,6 +402,9 @@ li span {
   border-color: #33485a;
   text-align: left;
 }
+.camera-button-focused {
+  border-color: var(--accent);
+}
 .camera-tile {
   position: relative;
   min-height: 64px;
