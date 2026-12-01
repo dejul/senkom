@@ -900,6 +900,17 @@ try {
       status: 'PASS',
       detail: desktop.stdout.trim(),
     });
+    const isolation = await run(
+      process.execPath,
+      [resolve(root, 'scripts/phase3-electron-playback.mjs')],
+      90_000,
+      false,
+      { ...process.env, SENKOM_DESKTOP_SCENARIO: 'retry-isolation' },
+    );
+    record('Electron per-camera retry and failure isolation', {
+      status: 'PASS',
+      detail: isolation.stdout.trim(),
+    });
   }
   const hlsSession = await issueSession('hls');
   record('HLS playback and segment retrieval', {

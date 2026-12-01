@@ -12,6 +12,9 @@ const root = resolve(fileURLToPath(new globalThis.URL('..', import.meta.url)));
 const directory = await mkdtemp(join(root, '.artifacts/desktop-playback-'));
 let proxy;
 let child;
+let publisherB;
+let injectedFailures = 0;
+const isolation = process.env.SENKOM_DESKTOP_SCENARIO === 'retry-isolation';
 try {
   const openssl =
     'C:/laragon/bin/apache/httpd-2.4.62-240904-win64-VS17/bin/openssl.exe';
@@ -53,6 +56,20 @@ try {
     { key: await readFile(key), cert: await readFile(cert) },
     async (request, response) => {
       try {
+        if (
+          isolation &&
+          request.method === 'POST' &&
+          request.url?.includes(
+            '/cameras/' +
+              process.env.SENKOM_GATEWAY_CAMERA_ID +
+              '/playback-sessions',
+          ) &&
+          injectedFailures < 4
+        ) {
+          injectedFailures++;
+          response.writeHead(503).end();
+          return;
+        }
         const upstream = await globalThis.fetch(
           `http://127.0.0.1:8000${request.url}`,
           {
@@ -109,7 +126,12 @@ try {
     JSON.stringify({
       name: 'senkom-desktop-playback',
       version: '0.1.0',
-      main: join(root, 'scripts/electron-playback.cjs'),
+      main: join(
+        root,
+        isolation
+          ? 'scripts/electron-retry-isolation.cjs'
+          : 'scripts/electron-playback.cjs',
+      ),
     }),
   );
   await writeFile(
@@ -123,7 +145,7 @@ try {
       rows: { header: 5, map: 75, cctv: 17, status: 3 },
       bezelSafeDip: 16,
       carouselIntervalMs: 3000,
-      carouselSlots: 1,
+      carouselSlots: isolation ? 2 : 1,
     }),
   );
   await writeFile(
@@ -139,6 +161,84 @@ try {
       snapshot,
     }),
   );
+  if (isolation) {
+    assert.ok(
+      snapshot.cameras.some(
+        (camera) =>
+          camera.id === process.env.SENKOM_GATEWAY_CAMERA_B_ID &&
+          camera.enabled,
+      ),
+      'Second synthetic camera unavailable',
+    );
+    assert.ok(process.env.FFMPEG_PATH, 'Trusted FFmpeg path missing');
+    publisherB = spawn(
+      process.env.FFMPEG_PATH,
+      [
+        '-hide_banner',
+        '-loglevel',
+        'error',
+        '-re',
+        '-f',
+        'lavfi',
+        '-i',
+        'testsrc=size=1280x720:rate=25',
+        '-an',
+        '-c:v',
+        'libx264',
+        '-pix_fmt',
+        'yuv420p',
+        '-preset',
+        'ultrafast',
+        '-tune',
+        'zerolatency',
+        '-g',
+        '50',
+        '-f',
+        'rtsp',
+        '-rtsp_transport',
+        'tcp',
+        'rtsp://senkom-publisher:' +
+          encodeURIComponent(process.env.SENKOM_GATEWAY_PUBLISH_PASSWORD) +
+          '@127.0.0.1:8554/lab-b',
+      ],
+      { cwd: root, windowsHide: true, stdio: 'ignore' },
+    );
+    const secondSession = await globalThis.fetch(
+      'http://127.0.0.1:8000/api/v1/viewer/maps/' +
+        snapshot.mapId +
+        '/cameras/' +
+        process.env.SENKOM_GATEWAY_CAMERA_B_ID +
+        '/playback-sessions',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer ' + viewerToken,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ protocol: 'hls' }),
+      },
+    );
+    assert.equal(secondSession.status, 200);
+    const session = (await secondSession.json()).data;
+    const authorization =
+      'Basic ' +
+      Buffer.from(session.authUsername + ':' + session.accessToken).toString(
+        'base64',
+      );
+    let ready = false;
+    for (let attempt = 0; attempt < 60 && !ready; attempt++) {
+      assert.equal(publisherB.exitCode, null, 'Second publisher exited');
+      const playlist = await globalThis
+        .fetch(session.endpoint, {
+          headers: { Authorization: authorization },
+          signal: globalThis.AbortSignal.timeout(2_000),
+        })
+        .catch(() => null);
+      ready = playlist?.ok === true;
+      if (!ready) await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    assert.ok(ready, 'Second synthetic publisher not ready');
+  }
   const env = {
     ...process.env,
     NODE_EXTRA_CA_CERTS: cert,
@@ -154,7 +254,7 @@ try {
     {
       env: {
         ...env,
-        SENKOM_DESKTOP_API: `https://127.0.0.1:${address.port}/api/v1/viewer/maps/${snapshot.mapId}/cameras/${process.env.SENKOM_GATEWAY_CAMERA_ID}/playback-sessions`,
+        SENKOM_DESKTOP_API: `https://127.0.0.1:${address.port}/api/v1/viewer/maps/${snapshot.mapId}/cameras/${isolation ? process.env.SENKOM_GATEWAY_CAMERA_B_ID : process.env.SENKOM_GATEWAY_CAMERA_ID}/playback-sessions`,
       },
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -196,10 +296,19 @@ try {
     ),
   ]);
   assert.equal(exit, 0, output.replaceAll(viewerToken, '[REDACTED]'));
+  if (isolation) assert.equal(injectedFailures, 4);
   assert.match(output, /PASS Electron /);
   process.stdout.write(output.match(/PASS Electron [^\r\n]+/)[0] + '\n');
 } finally {
   if (child?.exitCode === null) child.kill();
+  if (publisherB?.exitCode === null) {
+    publisherB.kill();
+    await Promise.race([
+      new Promise((resolve) => publisherB.once('close', resolve)),
+      new Promise((resolve) => setTimeout(resolve, 3_000)),
+    ]);
+    if (publisherB.exitCode === null) publisherB.kill('SIGKILL');
+  }
   if (proxy) await new Promise((done) => proxy.close(done));
   await rm(directory, { recursive: true, force: true });
 }
