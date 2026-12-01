@@ -60,24 +60,39 @@ export async function issuePlaybackSession(
     `/api/v1/viewer/maps/${encodeURIComponent(mapId)}/cameras/${encodeURIComponent(cameraId)}/playback-sessions`,
     allowed,
   );
+  let requestSignal: AbortSignal | undefined;
   try {
-    const requestSignal = AbortSignal.any([
+    requestSignal = AbortSignal.any([
       signal,
       AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     ]);
-    const response = await fetcher(target, {
-      method: 'POST',
-      redirect: 'error',
-      signal: requestSignal,
-      headers: {
-        Authorization: `Bearer ${viewerToken}`,
-        Origin: 'senkom://app',
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ protocol: 'webrtc' }),
-    });
-    if (response.status === 404 || response.status === 503)
-      throw new Error('Playback unavailable');
+    let response: Response;
+    try {
+      response = await fetcher(target, {
+        method: 'POST',
+        redirect: 'error',
+        signal: requestSignal,
+        headers: {
+          Authorization: `Bearer ${viewerToken}`,
+          Origin: 'senkom://app',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ protocol: 'webrtc' }),
+      });
+    } catch (error) {
+      if (
+        !signal.aborted &&
+        (error instanceof TypeError ||
+          (error instanceof DOMException && error.name === 'TimeoutError'))
+      )
+        // Keep network details out of IPC.
+        // eslint-disable-next-line preserve-caught-error
+        throw new Error('Playback temporarily unavailable');
+      throw error;
+    }
+    if (response.status === 404) throw new Error('Playback unavailable');
+    if (response.status === 429 || response.status >= 500)
+      throw new Error('Playback temporarily unavailable');
     if (!response.ok || response.redirected || response.url !== target.href)
       throw new Error('Playback request failed');
     const body = await readBoundedText(response, 8192, requestSignal);
@@ -117,8 +132,16 @@ export async function issuePlaybackSession(
       accessToken: session.accessToken,
     };
   } catch (error) {
-    if (error instanceof Error && error.message === 'Playback unavailable')
+    if (
+      error instanceof Error &&
+      (error.message === 'Playback unavailable' ||
+        error.message === 'Playback temporarily unavailable')
+    )
       throw error;
+    if (requestSignal?.aborted && !signal.aborted)
+      // Keep response details out of IPC.
+      // eslint-disable-next-line preserve-caught-error
+      throw new Error('Playback temporarily unavailable');
     // Keep network and response details out of IPC.
     // eslint-disable-next-line preserve-caught-error
     throw new Error('Playback request failed');
