@@ -15,6 +15,7 @@ let child;
 let publisherB;
 let injectedFailures = 0;
 const isolation = process.env.SENKOM_DESKTOP_SCENARIO === 'retry-isolation';
+const measuring = process.env.SENKOM_DESKTOP_SCENARIO === 'measure';
 try {
   const openssl =
     'C:/laragon/bin/apache/httpd-2.4.62-240904-win64-VS17/bin/openssl.exe';
@@ -128,9 +129,11 @@ try {
       version: '0.1.0',
       main: join(
         root,
-        isolation
-          ? 'scripts/electron-retry-isolation.cjs'
-          : 'scripts/electron-playback.cjs',
+        measuring
+          ? 'scripts/electron-measure.cjs'
+          : isolation
+            ? 'scripts/electron-retry-isolation.cjs'
+            : 'scripts/electron-playback.cjs',
       ),
     }),
   );
@@ -145,7 +148,11 @@ try {
       rows: { header: 5, map: 75, cctv: 17, status: 3 },
       bezelSafeDip: 16,
       carouselIntervalMs: 3000,
-      carouselSlots: isolation ? 2 : 1,
+      carouselSlots: measuring
+        ? Math.max(1, Number(process.env.SENKOM_MEASURE_COUNT))
+        : isolation
+          ? 2
+          : 1,
     }),
   );
   await writeFile(
@@ -245,38 +252,42 @@ try {
     SENKOM_DESKTOP_APP_DATA: appData,
     SENKOM_DESKTOP_MAIN: join(root, 'apps/desktop/dist/main/main.js'),
   };
-  const probe = spawn(
-    process.execPath,
-    [
-      '-e',
-      `fetch(process.env.SENKOM_DESKTOP_API, {method:'POST', headers:{Authorization:'Bearer '+process.env.SENKOM_GATEWAY_VIEWER_TOKEN, Origin:'senkom://app','Content-Type':'application/json'}, body:JSON.stringify({protocol:'webrtc'})}).then(r=>{console.log(r.status,r.url); process.exit(r.ok?0:1)}).catch(e=>{console.error(e.cause?.code||e.name);process.exit(1)})`,
-    ],
-    {
-      env: {
-        ...env,
-        SENKOM_DESKTOP_API: `https://127.0.0.1:${address.port}/api/v1/viewer/maps/${snapshot.mapId}/cameras/${isolation ? process.env.SENKOM_GATEWAY_CAMERA_B_ID : process.env.SENKOM_GATEWAY_CAMERA_ID}/playback-sessions`,
-      },
-      windowsHide: true,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    },
-  );
-  let probeOutput = '';
-  for (const stream of [probe.stdout, probe.stderr])
-    stream.on('data', (data) => (probeOutput += data.toString()));
-  const probeExit = await Promise.race([
-    new Promise((done) => probe.once('close', done)),
-    new Promise((_, reject) =>
-      setTimeout(() => {
-        probe.kill();
-        reject(new Error('Trusted proxy probe timeout'));
-      }, 10000),
-    ),
-  ]);
-  assert.equal(
-    probeExit,
-    process.env.SENKOM_DESKTOP_SCENARIO === 'unavailable' ? 1 : 0,
-    `Trusted proxy probe failed: ${probeOutput}`,
-  );
+  const probe = measuring
+    ? null
+    : spawn(
+        process.execPath,
+        [
+          '-e',
+          `fetch(process.env.SENKOM_DESKTOP_API, {method:'POST', headers:{Authorization:'Bearer '+process.env.SENKOM_GATEWAY_VIEWER_TOKEN, Origin:'senkom://app','Content-Type':'application/json'}, body:JSON.stringify({protocol:'webrtc'})}).then(r=>{console.log(r.status,r.url); process.exit(r.ok?0:1)}).catch(e=>{console.error(e.cause?.code||e.name);process.exit(1)})`,
+        ],
+        {
+          env: {
+            ...env,
+            SENKOM_DESKTOP_API: `https://127.0.0.1:${address.port}/api/v1/viewer/maps/${snapshot.mapId}/cameras/${isolation ? process.env.SENKOM_GATEWAY_CAMERA_B_ID : process.env.SENKOM_GATEWAY_CAMERA_ID}/playback-sessions`,
+          },
+          windowsHide: true,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        },
+      );
+  if (probe) {
+    let probeOutput = '';
+    for (const stream of [probe.stdout, probe.stderr])
+      stream.on('data', (data) => (probeOutput += data.toString()));
+    const probeExit = await Promise.race([
+      new Promise((done) => probe.once('close', done)),
+      new Promise((_, reject) =>
+        setTimeout(() => {
+          probe.kill();
+          reject(new Error('Trusted proxy probe timeout'));
+        }, 10000),
+      ),
+    ]);
+    assert.equal(
+      probeExit,
+      process.env.SENKOM_DESKTOP_SCENARIO === 'unavailable' ? 1 : 0,
+      `Trusted proxy probe failed: ${probeOutput}`,
+    );
+  }
   delete env.ELECTRON_RUN_AS_NODE;
   child = spawn(electron, [appData], {
     cwd: root,
@@ -292,13 +303,20 @@ try {
       child.once('close', done);
     }),
     new Promise((_, reject) =>
-      setTimeout(() => reject(new Error('Electron playback timeout')), 60000),
+      setTimeout(
+        () => reject(new Error('Electron playback timeout')),
+        measuring ? 100000 : 60000,
+      ),
     ),
   ]);
   assert.equal(exit, 0, output.replaceAll(viewerToken, '[REDACTED]'));
   if (isolation) assert.equal(injectedFailures, 4);
-  assert.match(output, /PASS Electron /);
-  process.stdout.write(output.match(/PASS Electron [^\r\n]+/)[0] + '\n');
+  assert.match(output, measuring ? /PASS measurement / : /PASS Electron /);
+  process.stdout.write(
+    output.match(
+      measuring ? /PASS measurement [^\r\n]+/ : /PASS Electron [^\r\n]+/,
+    )[0] + '\n',
+  );
 } finally {
   if (child?.exitCode === null) child.kill();
   if (publisherB?.exitCode === null) {
