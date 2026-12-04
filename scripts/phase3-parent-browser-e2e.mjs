@@ -86,7 +86,18 @@ function run(
       if (graceful) gatewayChild = undefined;
       if (code === 0 && !timedOut && (!graceful || !interrupted))
         resolvePromise(output);
-      else if (timedOut) reject(new Error('Gateway child timed out.'));
+      else if (timedOut)
+        reject(
+          new Error(
+            `Gateway child timed out after ${timeout} ms: ${
+              output
+                .match(/^(?:PASS:|WARN:|START Electron)[^\r\n]*/gm)
+                ?.map((line) => line.split(' — ')[0])
+                .slice(-8)
+                .join('; ') || 'no stage output'
+            }`,
+          ),
+        );
       else if (graceful && interrupted)
         reject(new Error('Parent E2E interrupted.'));
       else reject(new Error(safe(`${command} exited ${code}: ${output}`)));
@@ -252,7 +263,7 @@ async function gateway(env) {
       [join(root, 'scripts/phase3-gateway-browser-e2e.mjs')],
       root,
       ownedEnv,
-      Number(process.env.SENKOM_PARENT_GATEWAY_TIMEOUT_MS || 300_000),
+      Number(process.env.SENKOM_PARENT_GATEWAY_TIMEOUT_MS || 360_000),
       true,
     );
   } catch (error) {

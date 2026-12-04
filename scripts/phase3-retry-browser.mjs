@@ -123,6 +123,19 @@ try {
   );
   await page.getByRole('button', { name: 'Kembali ke carousel' }).click();
   await page.waitForFunction(() => window.retryProbe.calls.a === 4);
+  await page.waitForFunction(() => window.retryProbe.calls.postsA === 2);
+  const authorizations = await page.evaluate(
+    () => window.retryProbe.calls.authorizations,
+  );
+  assert.deepEqual(
+    authorizations.filter((value) =>
+      value.startsWith('senkom-viewer:synthetic-camera-a-'),
+    ),
+    [
+      'senkom-viewer:synthetic-camera-a-3',
+      'senkom-viewer:synthetic-camera-a-4',
+    ],
+  );
   await page.evaluate(() => window.retryProbe.disableA());
   await page.clock.runFor(10_000);
   assert.equal(await page.evaluate(() => window.retryProbe.calls.a), 4);
@@ -211,7 +224,7 @@ try {
     postsA,
   );
   console.log(
-    'PASS browser retry 1/2/4/8s cap, recovery, terminal denial, healthy owner stable, focus/disable/offline/hidden/page cancellation, stale result, map interaction',
+    'PASS browser retry 1/2/4/8s cap, fresh authorization, recovery, terminal denial, healthy owner stable, focus/disable/offline/hidden/page cancellation, stale result, map interaction',
   );
 } finally {
   await browser?.close();

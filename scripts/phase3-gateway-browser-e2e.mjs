@@ -40,6 +40,8 @@ const cameraBId = process.env.SENKOM_GATEWAY_CAMERA_B_ID || 'demo-camera-04';
 const publisherPassword = process.env.SENKOM_GATEWAY_PUBLISH_PASSWORD;
 const timeoutMs = 30_000;
 const evidence = { versions: {}, checks: [], warnings: [], cleanup: {} };
+const diagnosticStarted = Date.now();
+let diagnosticPrevious = diagnosticStarted;
 let gatewayStarted = false;
 let publisher;
 let browser;
@@ -82,9 +84,17 @@ function redact(value) {
 }
 
 function record(name, result) {
-  evidence.checks.push({ name, ...result });
+  const now = Date.now();
+  const elapsedMs = now - diagnosticPrevious;
+  evidence.checks.push({
+    name,
+    ...result,
+    elapsedMs,
+    totalMs: now - diagnosticStarted,
+  });
+  diagnosticPrevious = now;
   process.stdout.write(
-    `${result.status}: ${name}${result.detail ? ` — ${result.detail}` : ''}\n`,
+    `${result.status}: ${name} (${elapsedMs} ms, total ${now - diagnosticStarted} ms)${result.detail ? ` — ${result.detail}` : ''}\n`,
   );
 }
 
@@ -1036,6 +1046,9 @@ try {
     detail: unsupportedResult.message,
   });
   if (process.env.SENKOM_DESKTOP_PLAYBACK_E2E === '1') {
+    process.stdout.write(
+      `START Electron unsupported codec at ${Date.now() - diagnosticStarted} ms\n`,
+    );
     const desktop = await run(
       process.execPath,
       [resolve(root, 'scripts/phase3-electron-playback.mjs')],
