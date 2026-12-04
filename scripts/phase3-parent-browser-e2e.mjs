@@ -152,13 +152,13 @@ async function free(port) {
 }
 
 async function ready(url, child, port) {
-  for (let i = 0; i < 120; i++) {
+  for (let i = 0; i < 30; i++) {
     assert.equal(child.exitCode, null, `Owned listener exited before ${url}`);
     try {
       if (
         (
           await globalThis.fetch(url, {
-            signal: globalThis.AbortSignal.timeout(500),
+            signal: globalThis.AbortSignal.timeout(2000),
           })
         ).ok
       ) {
