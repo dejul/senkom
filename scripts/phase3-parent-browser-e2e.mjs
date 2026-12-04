@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import {
   mkdtemp,
@@ -26,6 +26,11 @@ const secondary = 'demo-camera-04';
 const sourceUri =
   'rtsp://parent-user:parent-password@camera.example.invalid/live';
 const evidence = { stages: [], gatewayRuns: [], cleanup: {} };
+const started = Date.now();
+const monotonicStarted = process.hrtime.bigint();
+let previousStage = started;
+let previousStageMonotonic = monotonicStarted;
+let runDirectory;
 let directory;
 let credentials;
 let browser;
@@ -86,7 +91,18 @@ function run(
       if (graceful) gatewayChild = undefined;
       if (code === 0 && !timedOut && (!graceful || !interrupted))
         resolvePromise(output);
-      else if (timedOut) reject(new Error('Gateway child timed out.'));
+      else if (timedOut)
+        reject(
+          new Error(
+            `Gateway child timed out after ${timeout} ms: ${
+              output
+                .match(/^(?:PASS:|WARN:|START Electron)[^\r\n]*/gm)
+                ?.map((line) => line.split(' — ')[0])
+                .slice(-8)
+                .join('; ') || 'no stage output'
+            }`,
+          ),
+        );
       else if (graceful && interrupted)
         reject(new Error('Parent E2E interrupted.'));
       else reject(new Error(safe(`${command} exited ${code}: ${output}`)));
@@ -136,16 +152,15 @@ async function free(port) {
 }
 
 async function ready(url, child, port) {
-  for (let i = 0; i < 120; i++) {
+  let last = 'no response';
+  for (let i = 0; i < 30; i++) {
     assert.equal(child.exitCode, null, `Owned listener exited before ${url}`);
     try {
-      if (
-        (
-          await globalThis.fetch(url, {
-            signal: globalThis.AbortSignal.timeout(500),
-          })
-        ).ok
-      ) {
+      const response = await globalThis.fetch(url, {
+        signal: globalThis.AbortSignal.timeout(2000),
+      });
+      last = `HTTP ${response.status}`;
+      if (response.ok) {
         const owner = (
           await run('powershell', [
             '-NoProfile',
@@ -162,10 +177,13 @@ async function ready(url, child, port) {
       }
     } catch (error) {
       if (error?.code === 'ERR_ASSERTION') throw error;
+      last = safe(error.message);
     }
     await delay(100);
   }
-  throw new Error(`Owned service not ready: ${url}`);
+  throw new Error(
+    `Owned service not ready: ${url}; last ${last}; ${servers.find((item) => item.child === child)?.log() || 'no server log'}`,
+  );
 }
 
 async function apiRequest(path, options = {}) {
@@ -216,7 +234,18 @@ async function gatewayAuth(session) {
 }
 
 function stage(name, detail = {}) {
-  evidence.stages.push({ name, status: 'PASS', ...detail });
+  const ended = Date.now();
+  const endedMonotonic = process.hrtime.bigint();
+  evidence.stages.push({
+    name,
+    status: 'PASS',
+    startedUtc: new Date(previousStage).toISOString(),
+    endedUtc: new Date(ended).toISOString(),
+    elapsedMs: Number((endedMonotonic - previousStageMonotonic) / 1_000_000n),
+    ...detail,
+  });
+  previousStage = ended;
+  previousStageMonotonic = endedMonotonic;
   process.stdout.write(`PASS ${name}\n`);
 }
 
@@ -238,12 +267,22 @@ async function fixture(action, env, input = null, sourceId = null) {
 
 async function gateway(env) {
   const childRunId = randomBytes(16).toString('hex');
+  const runNumber = evidence.gatewayRuns.length + 1;
+  const evidenceFile = join(runDirectory, `gateway-run-${runNumber}.json`);
   const ownerFile = join(directory, `gateway-${childRunId}.json`);
+  const deadlineMs = Number(
+    process.env.SENKOM_PARENT_GATEWAY_TIMEOUT_MS || 360_000,
+  );
+  const childStarted = Date.now();
   const ownedEnv = {
     ...env,
     SENKOM_GATEWAY_RUN_ID: childRunId,
     SENKOM_GATEWAY_PROJECT: `senkom-e2e-${childRunId}`,
     SENKOM_GATEWAY_OWNER_FILE: ownerFile,
+    SENKOM_GATEWAY_EVIDENCE_FILE: evidenceFile,
+    SENKOM_GATEWAY_DEADLINE_MS: String(deadlineMs),
+    SENKOM_GATEWAY_SOURCE_SHA: evidence.provenance.commit,
+    SENKOM_GATEWAY_TREE_SHA: evidence.provenance.tree,
   };
   let failure;
   try {
@@ -252,7 +291,7 @@ async function gateway(env) {
       [join(root, 'scripts/phase3-gateway-browser-e2e.mjs')],
       root,
       ownedEnv,
-      Number(process.env.SENKOM_PARENT_GATEWAY_TIMEOUT_MS || 300_000),
+      deadlineMs,
       true,
     );
   } catch (error) {
@@ -276,10 +315,20 @@ async function gateway(env) {
       { cause: error },
     );
   }
+  const raw = await readFile(evidenceFile);
+  const result = JSON.parse(raw.toString('utf8'));
+  const artifact = {
+    path: evidenceFile,
+    sha256: createHash('sha256').update(raw).digest('hex'),
+    startedUtc: new Date(childStarted).toISOString(),
+    endedUtc: new Date().toISOString(),
+    elapsedMs: Date.now() - childStarted,
+    deadlineMs,
+    exit: failure ? 'FAIL' : 'PASS',
+    recovered: evidence.cleanup.gatewayRecovered === true,
+  };
+  evidence.gatewayRuns.push(artifact);
   if (failure) throw failure;
-  const result = JSON.parse(
-    await readFile(join(artifacts, 'phase3-gateway-evidence.json'), 'utf8'),
-  );
   assert.equal(result.error, undefined);
   assert.equal(result.cleanupError, undefined);
   assert.ok(
@@ -307,7 +356,7 @@ async function gateway(env) {
       ];
     }),
   );
-  evidence.gatewayRuns.push({
+  Object.assign(artifact, {
     passed: result.checks.filter((item) => item.status === 'PASS').length,
     warned: result.checks.filter((item) => item.status === 'WARN').length,
     cleanup: result.cleanup,
@@ -317,6 +366,35 @@ async function gateway(env) {
 }
 
 try {
+  const source = (await run('git', ['rev-parse', 'HEAD'])).trim();
+  const tree = (await run('git', ['show', '-s', '--format=%T', 'HEAD'])).trim();
+  const trackedStatus = await run('git', [
+    'status',
+    '--porcelain',
+    '--untracked-files=no',
+  ]);
+  assert.equal(trackedStatus.trim(), '', 'Tracked source must be clean');
+  evidence.provenance = {
+    runId: randomBytes(16).toString('hex'),
+    commit: source,
+    tree,
+    trackedClean: true,
+    command: 'npm run test:parent3-02:e2e',
+    config: {
+      gatewayDeadlineMs: Number(
+        process.env.SENKOM_PARENT_GATEWAY_TIMEOUT_MS || 360_000,
+      ),
+      browserChannel: process.env.BROWSER_CHANNEL || 'chrome',
+    },
+    versions: {
+      node: process.version,
+      php: (await run(php, ['-v'])).split(/\r?\n/)[0],
+    },
+    startedUtc: new Date(started).toISOString(),
+  };
+  await mkdir(artifacts, { recursive: true });
+  runDirectory = join(artifacts, `phase3-06a-run-${evidence.provenance.runId}`);
+  await mkdir(runDirectory);
   assert.ok(
     process.env.SENKOM_TEST_DB_PORT &&
       process.env.SENKOM_TEST_DB_DATABASE?.endsWith('_test'),
@@ -414,6 +492,7 @@ try {
     channel: process.env.BROWSER_CHANNEL || 'chrome',
     headless: true,
   });
+  evidence.provenance.versions.browser = browser.version();
   const context = await browser.newContext();
   const page = await context.newPage();
   const browserErrors = [];
@@ -621,10 +700,17 @@ try {
     evidence.cleanupError = safe(error.stack || error.message);
     process.exitCode = 1;
   }
-  await writeFile(
-    join(artifacts, 'phase3-parent-evidence.json'),
-    `${JSON.stringify(evidence, null, 2)}\n`,
+  evidence.endedUtc = new Date().toISOString();
+  evidence.elapsedMs = Number(
+    (process.hrtime.bigint() - monotonicStarted) / 1_000_000n,
   );
+  if (runDirectory) {
+    const parentFile = join(runDirectory, 'parent.json');
+    await writeFile(parentFile, `${JSON.stringify(evidence, null, 2)}\n`, {
+      flag: 'wx',
+    });
+    process.stdout.write(`Evidence: ${parentFile}\n`);
+  }
   if (evidence.error) process.stderr.write(`${evidence.error}\n`);
   if (evidence.cleanupError) process.stderr.write(`${evidence.cleanupError}\n`);
   if (!evidence.acceptanceComplete) process.exitCode = 1;

@@ -8,7 +8,15 @@ const cameras = [
   { id: 'camera-a', code: 'A', enabled: true },
   { id: 'camera-b', code: 'B', enabled: true },
 ] as Camera[];
-const calls = { a: 0, b: 0, posts: 0, postsA: 0, deletes: 0, cancelled: 0 };
+const calls = {
+  a: 0,
+  b: 0,
+  posts: 0,
+  postsA: 0,
+  deletes: 0,
+  cancelled: 0,
+  authorizations: [] as string[],
+};
 const peers: FakePeer[] = [];
 let activePosts = 0;
 let maximumPosts = 0;
@@ -31,6 +39,9 @@ window.fetch = async (input, init) => {
     return new Response(null, { status: 200 });
   }
   calls.posts++;
+  calls.authorizations.push(
+    atob(String(new Headers(init?.headers).get('Authorization')).slice(6)),
+  );
   if (String(input).includes('/lab/whep')) calls.postsA++;
   maximumPosts = Math.max(maximumPosts, ++activePosts);
   await Promise.resolve();
@@ -87,7 +98,7 @@ const bridge = {
         (cameraId === 'camera-a' ? 'lab' : 'lab-b') +
         '/whep',
       authUsername: 'senkom-viewer',
-      accessToken: 'synthetic',
+      accessToken: `synthetic-${cameraId}-${cameraId === 'camera-a' ? calls.a : calls.b}`,
     };
     if (cameraId === 'camera-a' && deferA)
       return new Promise<typeof session>((resolve) => {

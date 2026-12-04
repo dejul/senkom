@@ -12,7 +12,10 @@ import { chromium } from 'playwright';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const compose = resolve(root, 'infrastructure/media-gateway/compose.yaml');
-const evidenceFile = resolve(root, '.artifacts/phase3-gateway-evidence.json');
+const evidenceFile = resolve(
+  process.env.SENKOM_GATEWAY_EVIDENCE_FILE ||
+    resolve(root, '.artifacts/phase3-gateway-evidence.json'),
+);
 const docker = process.env.DOCKER_PATH || 'docker';
 const composeCli = process.env.COMPOSE_PATH;
 const project = process.env.SENKOM_GATEWAY_PROJECT;
@@ -40,6 +43,10 @@ const cameraBId = process.env.SENKOM_GATEWAY_CAMERA_B_ID || 'demo-camera-04';
 const publisherPassword = process.env.SENKOM_GATEWAY_PUBLISH_PASSWORD;
 const timeoutMs = 30_000;
 const evidence = { versions: {}, checks: [], warnings: [], cleanup: {} };
+const diagnosticStarted = Date.now();
+const monotonicStarted = process.hrtime.bigint();
+let diagnosticPrevious = diagnosticStarted;
+let diagnosticPreviousMonotonic = monotonicStarted;
 let gatewayStarted = false;
 let publisher;
 let browser;
@@ -48,6 +55,15 @@ const sensitiveValues = new Set(
   [viewerToken, publisherPassword].filter(Boolean),
 );
 if (ownerFile) {
+  assert.equal(dirname(dirname(evidenceFile)), resolve(root, '.artifacts'));
+  assert.match(
+    basename(dirname(evidenceFile)),
+    /^phase3-06a-run-[0-9a-f]{32}$/,
+  );
+  assert.match(
+    basename(evidenceFile),
+    /^gateway-run-[12](?:-interrupt)?\.json$/,
+  );
   assert.match(runId || '', /^[0-9a-f]{32}$/);
   assert.equal(project, `senkom-e2e-${runId}`);
   assert.equal(
@@ -82,9 +98,26 @@ function redact(value) {
 }
 
 function record(name, result) {
-  evidence.checks.push({ name, ...result });
+  const now = Date.now();
+  const nowMonotonic = process.hrtime.bigint();
+  const elapsedMs = Number(
+    (nowMonotonic - diagnosticPreviousMonotonic) / 1_000_000n,
+  );
+  const totalMs = Number((nowMonotonic - monotonicStarted) / 1_000_000n);
+  evidence.checks.push({
+    name,
+    ...result,
+    startedUtc: new Date(diagnosticPrevious).toISOString(),
+    endedUtc: new Date(now).toISOString(),
+    elapsedMs,
+    totalMs,
+    remainingBudgetMs:
+      Number(process.env.SENKOM_GATEWAY_DEADLINE_MS || 360_000) - totalMs,
+  });
+  diagnosticPrevious = now;
+  diagnosticPreviousMonotonic = nowMonotonic;
   process.stdout.write(
-    `${result.status}: ${name}${result.detail ? ` — ${result.detail}` : ''}\n`,
+    `${result.status}: ${name} (${elapsedMs} ms, total ${totalMs} ms)${result.detail ? ` — ${result.detail}` : ''}\n`,
   );
 }
 
@@ -1036,6 +1069,9 @@ try {
     detail: unsupportedResult.message,
   });
   if (process.env.SENKOM_DESKTOP_PLAYBACK_E2E === '1') {
+    process.stdout.write(
+      `START Electron unsupported codec at ${Date.now() - diagnosticStarted} ms\n`,
+    );
     const desktop = await run(
       process.execPath,
       [resolve(root, 'scripts/phase3-electron-playback.mjs')],
@@ -1118,6 +1154,10 @@ try {
     {
       ...process.env,
       SENKOM_GATEWAY_INTERRUPT_TEST: '1',
+      SENKOM_GATEWAY_EVIDENCE_FILE: evidenceFile.replace(
+        /\.json$/,
+        '-interrupt.json',
+      ),
     },
   );
   assert.equal(
@@ -1149,7 +1189,22 @@ try {
     evidence.cleanupError = error.stack || error.message;
     process.exitCode = 1;
   }
-  await writeFile(evidenceFile, `${JSON.stringify(evidence, null, 2)}\n`);
+  evidence.startedUtc = new Date(diagnosticStarted).toISOString();
+  evidence.endedUtc = new Date().toISOString();
+  evidence.elapsedMs = Number(
+    (process.hrtime.bigint() - monotonicStarted) / 1_000_000n,
+  );
+  evidence.deadlineMs = Number(
+    process.env.SENKOM_GATEWAY_DEADLINE_MS || 360_000,
+  );
+  evidence.provenance = {
+    commit: process.env.SENKOM_GATEWAY_SOURCE_SHA,
+    tree: process.env.SENKOM_GATEWAY_TREE_SHA,
+    runId,
+  };
+  await writeFile(evidenceFile, `${JSON.stringify(evidence, null, 2)}\n`, {
+    flag: ownerFile ? 'wx' : 'w',
+  });
   process.stdout.write(`Evidence: ${evidenceFile}\n`);
   if (evidence.error) process.stderr.write(`${evidence.error}\n`);
   if (evidence.cleanupError) process.stderr.write(`${evidence.cleanupError}\n`);
