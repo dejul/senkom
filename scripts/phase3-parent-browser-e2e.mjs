@@ -152,16 +152,15 @@ async function free(port) {
 }
 
 async function ready(url, child, port) {
+  let last = 'no response';
   for (let i = 0; i < 30; i++) {
     assert.equal(child.exitCode, null, `Owned listener exited before ${url}`);
     try {
-      if (
-        (
-          await globalThis.fetch(url, {
-            signal: globalThis.AbortSignal.timeout(2000),
-          })
-        ).ok
-      ) {
+      const response = await globalThis.fetch(url, {
+        signal: globalThis.AbortSignal.timeout(2000),
+      });
+      last = `HTTP ${response.status}`;
+      if (response.ok) {
         const owner = (
           await run('powershell', [
             '-NoProfile',
@@ -178,10 +177,13 @@ async function ready(url, child, port) {
       }
     } catch (error) {
       if (error?.code === 'ERR_ASSERTION') throw error;
+      last = safe(error.message);
     }
     await delay(100);
   }
-  throw new Error(`Owned service not ready: ${url}`);
+  throw new Error(
+    `Owned service not ready: ${url}; last ${last}; ${servers.find((item) => item.child === child)?.log() || 'no server log'}`,
+  );
 }
 
 async function apiRequest(path, options = {}) {
