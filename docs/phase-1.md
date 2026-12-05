@@ -139,3 +139,17 @@ dengan exit 1 untuk mencegah crash loop. Supervisor OS tetap Phase 5.
 Update patch/minor/major, stable/testing, verifikasi paket, maintenance/admin install
 dan rollback tetap mengikuti `release-runbook.md`. Updater nonaktif; perubahan
 snapshot tidak menjalankan binary update. Phase 2 menunggu persetujuan baru.
+
+## Addendum deployment setelah Phase 1
+
+Catatan implementasi, fallback, tes dan penerimaan Phase 1 di atas tetap historis
+dan berlaku pada scope direct multi-display yang diterima. Topologi utama yang kini
+disepakati memakai PC SENKOM existing: satu logical display untuk operator dan satu
+logical display khusus input NVD, dengan NVD membagikan canvas fullscreen ke empat
+monitor fisik 2x2. Direct multi-display spanning tetap menjadi alternatif.
+
+Pemilihan display NVD, penyimpanan pilihan, fullscreen terkurung pada display itu,
+fallback aman saat target hilang, dan restorasi setelah reconnect memerlukan
+implementasi serta verifikasi masa depan. Phase 1 tidak mengimplementasikan atau
+menguji fungsi khusus NVD tersebut. Koneksi, mapping, dan UAT fisik NVD belum
+diverifikasi. Perubahan kontrak deployment ini tidak membuka ulang Phase 1.

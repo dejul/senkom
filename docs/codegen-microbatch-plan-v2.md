@@ -169,6 +169,66 @@ Parent 2C-01 mencakup provisi dan isolasi keamanan origin/token, bukan timeout a
 
 3-01a VERIFIED melalui PR #68 merge `f20f5bb88210c3cffb5bdd9248dec3f8a9eed998`; CI PR `45131572484` dan CI postmerge `45133582969` PASS 16/16 mandatory, 0 skip. 3-01b VERIFIED melalui PR #70 merge `4cd01973a76ad695ebea93f9495b92d50f0801ff`; CI PR `45161863658` dan postmerge `45163520055` PASS 16/16 mandatory, 0 skip. Invalid HLS path mengembalikan HTTP 500 dengan rejection eksplisit pada MediaMTX 1.21.4 dan tetap dicatat WARN. Detail pada [verifikasi 3-01b](phase-3-verification.md#3-01b-persisted-harness-finalization-2026-11-23). Parent 3-01 closure direkam di [verifikasi Phase 3](phase-3-verification.md#parent-3-01-closure-2026-11-24). Status/evidence terkini 3-02a: [verifikasi Phase 3](phase-3-verification.md#3-02a--private-cctv-source-storage-encryption--map-isolation-2026-11-24).
 
+### Kontrak deployment NVD dan bukti Phase 3 mendatang
+
+Keputusan owner setelah PR #100: PC SENKOM existing dengan Windows Extend Display,
+satu monitor operator dan satu logical display khusus input NVD. NVD existing
+(dipahami Dahua; model/firmware belum dibuktikan) mendistribusikan satu canvas
+SENKOM fullscreen ke empat monitor fisik 2x2. HDMI diharapkan; konektor, sinyal,
+mode input, enumerasi, refresh, mapping, scaling dan keterbacaan fisik belum
+diverifikasi. Display 1/2 hanya label konseptual, bukan identitas stabil. NVD
+menangani output fisik; PC tetap decode/render CCTV. Direct multi-display spanning
+yang sudah terverifikasi tetap alternatif. Tidak ada SDK NVD, capture, encoding,
+streaming desktop atau segmentasi fisik dalam scope.
+
+Adaptasi Electron kelak, dengan izin terpisah, harus menyediakan pemilihan target
+eksplisit dan pilihan operator tersimpan; window fullscreen terkurung pada bounds
+target termasuk koordinat negatif; perubahan DPI/resolusi dan diagnostik; serta
+matching aman setelah restart PC, reconnect NVD atau perubahan EDID. Nomor/urutan
+display dan Electron ID saja tidak cukup. Matching ambigu perlu resolusi eksplisit.
+Hilangnya target tidak boleh diam-diam memindahkan fullscreen ke monitor operator;
+fallback dan restorasi harus aman serta deterministik. UX pemilihan, fallback dan
+restorasi tepatnya masih keputusan owner. Regresi mode spanning existing wajib.
+
+3-05a VERIFIED — CLOSED tetap berdasar pengukuran development PC 0/1/2/4;
+delapan NOT MEASURED. Syarat baru berlaku prospektif dan tidak mengubah penerimaan
+historis. 3-05b BLOCKED tetap memerlukan pengukuran compute/playback PC SENKOM
+target dan bukti rendering pada logical display tujuan, atau konfigurasi ekuivalen
+yang disetujui owner. Uji compute terisolasi boleh dilakukan mandiri, tetapi
+tidak menggantikan bukti rendering deployment. Parent 3-05 NOT STARTED. Empat
+monitor fisik NVD tidak memperbesar viewport CSS. Syarat minimal tetap delapan
+substream **simultan terlihat**; kamera terdaftar/player hidden/off-page bukan
+bukti kapasitas. Pertahankan visible-only/focused ownership, retry, cleanup dan
+isolasi kegagalan kamera. Default kini empat slot; delapan tile nominal 260 CSS px
+dan tujuh gap 12 px memerlukan 2164 CSS px sebelum padding. Ini batas layout saat
+ini, bukan syarat resolusi atau 4K permanen. Opsi perubahan layout perlu izin baru.
+
+Benchmark target mendatang mencatat commit/tree source bersih, ID run dan artefak
+mentah unik; identitas PC, Windows build, CPU/logical processor, RAM, GPU/driver;
+identitas/bounds/resolusi/refresh/DPI logical display; viewport renderer dan
+carousel, jumlah slot, player terlihat dan ownership; progres frame, CPU/memori,
+bukti GPU dengan batas atribusi, serta cleanup. Sweep 0/1/2/4/8 dipertahankan
+bila berlaku. Guard lebar maksimum video-controller dalam harness kini belum
+membuktikan lebar viewport display terpilih; adaptasi harness perlu izin terpisah.
+Tidak ada threshold/durasi baru, klaim atribusi adapter GPU atau reliabilitas
+berkelanjutan dari sampel pendek.
+
+3-06a VERIFIED — CLOSED melalui PR #99/#100; bukti regresi dan keamanan, artefak,
+timeout 360.000 ms, headroom 1.653/4.198 ms, WARN MediaMTX HTTP 500 invalid-path,
+dan keputusan active-session revocation desain saja tetap utuh. 3-06b NOT STARTED.
+Runbook kelak mencakup peran PC/NVD, Extend Display, monitor operator, target dan
+fullscreen, input/mapping NVD 2x2, startup/shutdown, Admin Web, MediaMTX/playback,
+offline, diagnostik, batas keamanan, eskalasi, kehilangan/pemulihan display dan
+restorasi scene CCTV. Draft dapat dibuat sebelum parent 3-05 hanya atas izin
+terpisah; acceptance formal tetap mengikuti gate parent. Phase 3 tetap WIP.
+
+Urutan terkendali: kontrak dokumentasi; izin adaptasi Electron/harness; kesiapan
+infrastruktur dan proof of concept fisik; benchmark PC target; parent 3-05;
+3-06b; acceptance Phase 3; izin fase berikutnya. Software mock/development PC
+dapat berjalan paralel bila prasyarat terpenuhi, tetapi tidak membuktikan NVD.
+Fakta hardware yang diperlukan untuk keputusan spesifik tetap menahan keputusan
+itu, tanpa memblokir seluruh pengembangan lokal.
+
 ### Phase 4 — Windows installer and controlled update
 
 | Micro-batch | Pekerjaan tunggal                             | Status awal* | Bukti minimal / exit gate                            |
@@ -188,6 +248,11 @@ Parent 2C-01 mencakup provisi dan isolasi keamanan origin/token, bukan timeout a
 | `4-06c`     | Startup failure/downgrade recovery tests      | NOT STARTED  | No data loss, unsafe downgrade denied                |
 | `4-07a`     | Release CI/testing channel and failure matrix | NOT STARTED  | No production publish                                |
 | `4-07b`     | Gate Phase 4 SOP/signing/install/rollback     | NOT STARTED  | Signed evidence and approval                         |
+
+Pada deployment NVD, gate 4-01/4-05/4-06/4-07 kelak memverifikasi konfigurasi
+target tersimpan dalam userData, first launch aman, restart/update/rollback
+kompatibel, target hilang ditangani aman, restorasi setelah update dan maintenance
+gate tetap berlaku. Format/UX belum ditetapkan. Phase 4 NOT STARTED.
 
 ### Phase 5 — Hardening and acceptance
 
@@ -211,6 +276,18 @@ Parent 2C-01 mencakup provisi dan isolasi keamanan origin/token, bukan timeout a
 | `5-07c`     | Gate V1 acceptance/deployment checklist      | NOT STARTED  | Explicit acceptance; no automatic deploy |
 
 *Status awal di atas adalah **status perencanaan**, bukan hasil eksekusi setiap micro-batch. Untuk 2A, validasi WIP terhadap kode dan matriks audit sebelum mengubahnya.
+
+Untuk topologi utama, 5-03 mengukur resource, playback, startup dan performa
+berkelanjutan pada PC target beserta konfigurasi logical display tujuan. 5-04
+memverifikasi dua logical display Windows (operator dan input NVD), satu canvas
+fullscreen, dan empat **monitor fisik** output NVD, bukan empat logical display.
+UAT aktual mencakup penempatan target, kebebasan monitor operator, mapping 2x2,
+aspek/crop/overscan, teks, garis FO/Power, simbol dan tile CCTV, seam/bezel,
+perubahan DPI/resolusi, kehilangan input/display, reconnect, restart NVD, reboot
+PC, fallback dan restorasi target serta scene CCTV. Kegagalan monitor output NVD
+mungkin tidak menghasilkan event display Electron; telemetry fisik tidak diklaim.
+Direct-display tetap skenario alternatif bila berlaku. Soak, recovery dan
+acceptance 5-05 hingga 5-07 tetap wajib. Phase 5 NOT STARTED.
 
 ## Parent-gate mapping
 

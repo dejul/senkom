@@ -7,11 +7,13 @@ sesuai instruksi pengguna. Updater/API operasional tetap belum aktif.
 
 ## Pemahaman spesifikasi
 
-MUST V1: desktop Electron view-only pada satu PC Windows, empat Extend Display,
-satu peta FO+Power, carousel CCTV live di bawah, API Laravel + MySQL, Web Admin
+MUST V1: desktop Electron view-only pada satu PC Windows, satu peta FO+Power,
+carousel CCTV live di bawah, API Laravel + MySQL, Web Admin
 terpisah, RBAC server-side, publikasi revisi, cache tervalidasi, update bertanda tangan,
 logging, pengujian, dan SOP. Persentase layout 5/75/17/3 adalah default V1 yang
-belum diterapkan di shell fondasi.
+belum diterapkan di shell fondasi. Asumsi awal empat Windows Extend Display
+dipertahankan sebagai mode direct-display alternatif; topologi utama saat ini
+ditetapkan pada bagian kontrak deployment di bawah.
 
 SHOULD LATER: SNMP/NMS, alarm/analisis dampak, recording/analytics CCTV, mobile,
 multi-tenant, GIS, editor desktop, kendali perangkat dan failover fisik.
@@ -71,15 +73,63 @@ Shell Phase 0 masih window standar; ukuran 1280 x 800 bukan asumsi video wall.
 
 ## Risiko dan bukti yang dibutuhkan
 
-| Risiko                                         | Bukti yang diperlukan                                           | Fase |
-| ---------------------------------------------- | --------------------------------------------------------------- | ---- |
-| Empat display, negative coordinates, mixed DPI | Unit geometry dan uji perangkat fisik                           | 1, 5 |
-| Payload peta tidak dipercaya                   | JSON Schema, relasi, batas ukuran HTTP, publish validation      | 0, 2 |
-| Cache korup/outage                             | Atomic write/swap, checksum, failure injection, first-run error | 1, 2 |
-| Core tersedia palsu                            | Path, termination, splice, allocation constraints               | 2    |
-| H.265/GPU decoder/bandwidth                    | Gateway spike dan benchmark >=8 substream                       | 3    |
-| Update menghentikan monitoring                 | Signed testing releases dan maintenance/approval gate           | 4    |
-| Rollback kehilangan data                       | Reinstall previous stable + restore compatible snapshot         | 4    |
+| Risiko                                | Bukti yang diperlukan                                           | Fase |
+| ------------------------------------- | --------------------------------------------------------------- | ---- |
+| Direct-display geometry dan mixed DPI | Unit geometry dan uji perangkat fisik                           | 1, 5 |
+| Payload peta tidak dipercaya          | JSON Schema, relasi, batas ukuran HTTP, publish validation      | 0, 2 |
+| Cache korup/outage                    | Atomic write/swap, checksum, failure injection, first-run error | 1, 2 |
+| Core tersedia palsu                   | Path, termination, splice, allocation constraints               | 2    |
+| H.265/GPU decoder/bandwidth           | Gateway spike dan benchmark >=8 substream                       | 3    |
+| Update menghentikan monitoring        | Signed testing releases dan maintenance/approval gate           | 4    |
+| Rollback kehilangan data              | Reinstall previous stable + restore compatible snapshot         | 4    |
 
 Target startup <=15 detik, offline <=30 detik, 100 site/300 edge dan delapan stream
 belum dinyatakan lulus. CI foundation tidak menggantikan hardware acceptance.
+
+## Kontrak deployment saat ini (keputusan owner, setelah Phase 1)
+
+Topologi utama yang dituju memakai PC SENKOM existing dengan Windows Extend Display:
+monitor operator sebagai satu logical display dan input NVD existing sebagai satu
+logical display khusus video wall. Desktop SENKOM harus fullscreen hanya pada display
+NVD terpilih; monitor operator tetap dapat digunakan. NVD, yang dipahami bermerk
+Dahua tetapi model/firmware belum diverifikasi, membagikan satu canvas SENKOM utuh
+ke empat monitor fisik 2x2. NVD menangani mapping dan scaling output fisik; Electron
+tidak membagi canvas per monitor. Label “Display 1/2” hanya konseptual, bukan ID
+aplikasi yang stabil. HDMI diharapkan, tetapi konektor, mode input, enumerasi Windows,
+resolusi/refresh dan hasil fisik belum diverifikasi. Perbedaan resolusi input/output
+tidak menghalangi pilihan arsitektur; crop, aspek, keterbacaan dan bezel tetap perlu UAT.
+
+Windows mengelola logical display; Electron memilih posisi window dan merender peta
+FO/Power serta carousel CCTV pada satu viewport; PC tetap melakukan decode/render
+stream. NVD hanya mendistribusikan gambar hasil render, bukan mengurangi beban PC
+atau memperbesar viewport CSS. Admin Web tetap tempat editing. API Laravel, cache
+offline, diagnostik, autentikasi, MediaMTX playback dan batas keamanan tetap berlaku.
+Tidak ada integrasi SDK NVD, capture, encoding, streaming desktop atau segmentasi
+monitor fisik dalam kontrak ini.
+
+Perilaku software yang sudah terverifikasi adalah union seluruh logical display
+valid dengan fallback ke workArea primary saat geometri tidak valid. Direct
+multi-display spanning tetap tersedia sebagai mode alternatif; UAT fisik semua
+konfigurasinya belum diklaim. Mode khusus NVD belum diimplementasikan. Adaptasi
+terpisah kelak harus memilih target secara eksplisit, menyimpan pilihan operator,
+mengurung window/fullscreen pada bounds target termasuk koordinat negatif, menangani
+perubahan DPI/resolusi, dan menyediakan diagnostik. Identitas target tidak boleh
+bergantung hanya pada nomor, urutan enumerasi atau Electron ID. Matching ambigu
+memerlukan penyelesaian eksplisit. Kehilangan target tidak boleh diam-diam membuat
+fullscreen mengambil monitor operator; fallback dan restorasi harus aman dan
+deterministik. UX pemilihan, fallback dan restorasi tepatnya menunggu keputusan owner.
+Fallback mode direct-spanning yang sudah ada harus tetap lulus regresi.
+
+Syarat kapasitas tetap sedikitnya delapan substream CCTV **simultan terlihat** pada
+PC target; kamera terdaftar, player tersembunyi atau off-page tidak menghitung.
+Kapasitas tergantung viewport display terpilih, DPI, carousel dan layout. Profil
+sekarang default empat slot; delapan tile nominal 260 CSS px dengan tujuh gap 12 px
+memerlukan 2164 CSS px sebelum padding. Angka ini batas implementasi saat ini,
+bukan resolusi minimal permanen atau kewajiban input 4K. Opsi layout bila target
+tidak memuat delapan tile perlu penilaian dan otorisasi terpisah.
+
+Pengukuran PC target dan rendering logical display adalah gate kapasitas Phase 3;
+integrasi input/output NVD dan keterbacaan empat monitor fisik adalah bukti UAT
+berbeda. Bukti mock/development PC tidak menggantikan keduanya. Phase 3-05b tetap
+BLOCKED, parent 3-05 NOT STARTED, 3-06a VERIFIED — CLOSED, 3-06b NOT STARTED,
+Phase 3 WIP, dan Phase 4/5 NOT STARTED. Tidak ada verifikasi fisik NVD saat ini.

@@ -23,6 +23,11 @@ baru: total baris eksekusi V2 adalah 107 termasuk recovery historis.
 - Phase 2B/2C belum dimulai. Phase 3-5 belum dimulai dan memerlukan approval fase
   terpisah. Status BLOCKED prospektif pada V2 menandai prasyarat, bukan hasil tes.
 
+Catatan status di atas adalah arsip rencana 2026-11-04. Pada baseline PR #100,
+Phase 0/1/2 VERIFIED — CLOSED; 3-01, 3-02, 3-03, 3-04 dan 3-05a telah diterima
+sesuai bukti Phase 3; 3-06a VERIFIED — CLOSED. 3-05b BLOCKED, parent 3-05 dan
+3-06b NOT STARTED, Phase 3 WIP, Phase 4/5 NOT STARTED. UAT fisik tetap NOT RUN.
+
 ## Batas satu sesi micro-batch
 
 **Satu micro-batch per prompt**, termasuk ketika child tersebut merupakan integration
@@ -179,6 +184,42 @@ tersedia. Streaming sintetis dilabeli; kredensial kamera aktual tidak dimasukkan
 | 3-05   | [3-05a, 3-05b](codegen-microbatch-plan-v2.md#parent-gate-mapping)        | Benchmark lab dan PC target: CPU/RAM/GPU/codec/bandwidth serta variasi jumlah stream.                                                                      | Kapasitas dari pengukuran, bukan VRAM saja; jika hardware tidak tersedia, gate hardware tetap BLOCKED.        |
 | 3-06   | [3-06a, 3-06b](codegen-microbatch-plan-v2.md#parent-gate-mapping)        | Gate Phase 3: reconnect/expiry/outage regression, runbook gateway dan hasil benchmark. 3-06a mengevaluasi desain dan penempatan active-session revocation. | Tes lintas aplikasi lulus; cakupan stream sintetis vs aktual dijelaskan; persetujuan menuju Phase 4 terpisah. |
 
+### Kontrak deployment dan gate kapasitas Phase 3 (prospektif)
+
+Topologi utama yang disetujui owner memakai PC SENKOM existing, Windows Extend
+Display dengan monitor operator dan satu logical display input NVD, lalu NVD
+mendistribusikan satu canvas fullscreen ke empat monitor fisik 2x2. Direct
+multi-display spanning tetap alternatif. Pemilihan target, fullscreen khusus,
+fallback aman dan restorasi setelah reconnect perlu implementasi terpisah;
+persetujuan desain tidak membuktikan implementasi atau integrasi fisik NVD.
+
+3-05b tetap wajib mengukur kapasitas compute/playback PC target dan rendering
+aktual pada logical display tujuan, atau konfigurasi ekuivalen yang bukti serta
+kesetaraannya disetujui owner. Benchmark compute terisolasi saja tidak cukup untuk
+klaim rendering deployment. Persyaratan tetap sedikitnya delapan substream CCTV
+simultan terlihat; kamera terdaftar, player tersembunyi/off-page, atau empat output
+fisik NVD bukan pengganti. Pertahankan ownership visible-only/focus, retry,
+cleanup dan isolasi kegagalan kamera. Default empat slot dan kebutuhan nominal
+2164 CSS px untuk delapan tile saat ini merupakan batas implementasi, bukan
+kewajiban resolusi/4K permanen; perubahan layout perlu otorisasi terpisah.
+
+Bukti benchmark mendatang harus mencatat commit/tree bersih, identitas PC dan
+Windows/CPU/RAM/GPU/driver, display terpilih serta bounds/resolusi/refresh/DPI,
+viewport renderer dan carousel, slot dan player benar-benar terlihat, ownership,
+progres frame, CPU/memori/GPU beserta batas atribusi, cleanup, ID run dan artefak
+mentah unik. Pertahankan sweep 0/1/2/4/8 jika berlaku; guard resolusi maksimum
+video-controller saat ini perlu diganti/dilengkapi bukti viewport display terpilih.
+Tidak ada threshold/durasi baru atau klaim reliabilitas dari sampel singkat.
+Bukti fisik input/output NVD dan UAT wall Phase 5 berbeda dari benchmark target;
+Phase 5 tidak otomatis menjadi prasyarat 3-05b.
+
+3-06b kelak harus mendokumentasikan peran PC/NVD, Extend Display, kemandirian
+monitor operator, pemilihan display/fullscreen, input dan mapping NVD 2x2,
+startup/shutdown, Admin Web, MediaMTX/playback, offline, diagnostik, keamanan,
+eskalasi, kehilangan/pemulihan display dan restorasi scene CCTV. Draft dapat
+disiapkan sebelum parent 3-05 hanya dengan otorisasi terpisah; penerimaan formal
+tetap mengikuti semua prasyarat parent dan Phase 3. 3-06b belum dimulai.
+
 ## Phase 4: installer dan update terkontrol
 
 Prerequisite: Phase 3 diterima dan Phase 4 disetujui. Installer/install/rollback diuji
@@ -194,6 +235,11 @@ pada VM atau PC testing yang disepakati. Produksi tidak menjadi lingkungan ekspe
 | 4-06   | [4-06a, 4-06b, 4-06c](codegen-microbatch-plan-v2.md#parent-gate-mapping) | Major compatibility/approval dan rollback manual ke installer signed sebelumnya.            | Backup/restore kompatibel, startup failure recovery, penolakan downgrade tidak aman; tanpa kehilangan cache/config.        |
 | 4-07   | [4-07a, 4-07b](codegen-microbatch-plan-v2.md#parent-gate-mapping)        | Gate Phase 4: release CI/testing channel, failure matrix dan SOP instalasi/rollback.        | Bukti patch/minor/major/signing/rollback lengkap. Publish release atau instalasi produksi tetap memerlukan izin eksplisit. |
 
+Pada topologi NVD, gate instalasi/update kelak juga memverifikasi pilihan display
+tersimpan dalam userData, first launch aman, restart/update/rollback kompatibel,
+target hilang ditangani aman, dan restorasi display tidak melangkahi maintenance
+gate. Kebijakan UX dan format penyimpanan belum dipilih. Phase 4 NOT STARTED.
+
 ## Phase 5: hardening dan acceptance
 
 Prerequisite: fase sebelumnya diterima, Phase 5 disetujui dan jadwal/operator
@@ -208,6 +254,25 @@ pengujian perangkat tersedia. Telemetry SNMP/NMS dan kontrol perangkat tetap di 
 | 5-05   | [5-05a, 5-05b](codegen-microbatch-plan-v2.md#parent-gate-mapping)        | Siapkan protokol soak test, pengumpulan metrik dan prosedur outage/power-loss/restore di lab.               | Harness/prosedur teruji singkat; pengujian lama dijalankan sesuai jadwal operator, belum diklaim selesai.      |
 | 5-06   | [5-06a, 5-06b](codegen-microbatch-plan-v2.md#parent-gate-mapping)        | Analisis hasil soak dan jalankan/verifikasi recovery terjadwal setelah bukti tersedia.                      | Semua durasi/skenario yang disepakati punya hasil; bukti yang belum tersedia tetap BLOCKED.                    |
 | 5-07   | [5-07a, 5-07b, 5-07c](codegen-microbatch-plan-v2.md#parent-gate-mapping) | Gate V1: regression/security/release evidence, SOP backup/restore, handover dan checklist deployment.       | Acceptance V1 ditinjau satu per satu; risiko terbuka tercatat; deployment hanya setelah persetujuan eksplisit. |
+
+Untuk deployment utama, istilah “empat display” pada baris historis 5-04 berarti
+empat **monitor fisik** output NVD, bukan empat logical display Windows. UAT kelak
+memerlukan satu display operator, satu display input NVD, satu canvas fullscreen,
+empat output nyata, penempatan benar, monitor operator bebas, mapping/aspek/crop,
+keterbacaan teks/garis FO dan Power/simbol/tile CCTV, seam/bezel, perubahan DPI dan
+resolusi, kehilangan input NVD atau display, reconnect, restart NVD, reboot PC,
+fallback dan restorasi display serta scene CCTV. Kegagalan output fisik NVD mungkin
+tidak memicu event display Electron; tidak ada klaim telemetry fisik tanpa desain
+integrasi tersendiri. Uji direct-display tetap berlaku sebagai skenario alternatif.
+5-03 tetap mengukur performa/startup/playback berkelanjutan pada PC target dan
+konfigurasi logical display tujuan; soak/recovery dan acceptance 5-05 sampai 5-07
+tetap wajib. Phase 5 NOT STARTED.
+
+Urutan prospektif: kontrak ini; adaptasi display Electron dan harness yang masing-
+masing memerlukan otorisasi; kesiapan dan proof of concept infrastruktur; benchmark
+PC target; parent 3-05; 3-06b; acceptance Phase 3 terpisah; lalu fase berikutnya
+dengan otorisasi sendiri. Kerja software lokal dengan geometri mock/development PC
+dapat berjalan paralel bila prasyaratnya terpenuhi, tetapi tidak membuktikan NVD.
 
 Tes soak yang melampaui batas 90 menit merupakan pekerjaan eksternal lintas sesi.
 5-05 selesai berarti protokol/harness siap, bukan soak lulus. 5-06 baru dimulai

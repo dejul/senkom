@@ -12,7 +12,7 @@ Dokumen ini menjadi sumber kebenaran awal (*source of truth*) untuk code generat
 
 ### 1.1 Tujuan produk
 
-SENKOM adalah sistem monitoring infrastruktur yang menampilkan **satu peta skematik besar FO + Power** dan **strip/carousel live CCTV di bagian bawah** pada **empat monitor besar** yang terhubung ke **satu PC Windows dalam mode Extend Display**. Desktop bersifat **view-only**. Pengelolaan site, perangkat, kabel, jalur, CCTV, dan layout dilakukan melalui **Web Admin terpisah**. Desktop harus mendukung distribusi update **patch, minor, dan major** secara aman.
+SENKOM adalah sistem monitoring infrastruktur yang menampilkan **satu peta skematik besar FO + Power** dan **strip/carousel live CCTV di bagian bawah** pada **empat monitor besar**. Topologi utama memakai PC Windows SENKOM existing dalam mode Extend Display: satu logical display untuk monitor operator, satu logical display khusus input NVD existing, dan NVD membagikan satu canvas SENKOM fullscreen ke empat monitor fisik 2×2. Direct multi-display spanning tetap mode alternatif. Desktop bersifat **view-only**. Pengelolaan site, perangkat, kabel, jalur, CCTV, dan layout dilakukan melalui **Web Admin terpisah**. Desktop harus mendukung distribusi update **patch, minor, dan major** secara aman.
 
 ### 1.2 Prinsip desain
 
@@ -28,7 +28,7 @@ SENKOM adalah sistem monitoring infrastruktur yang menampilkan **satu peta skema
 ### 2.1 Wajib pada V1 (MUST)
 
 - Desktop Windows berbasis Electron + React + TypeScript, *view-only* dan *kiosk-like*.
-- Satu kanvas peta gabungan FO dan Power yang dapat dibentangkan pada empat monitor Extend Display.
+- Satu kanvas peta gabungan FO dan Power pada logical display video wall khusus yang didistribusikan NVD ke empat monitor fisik 2×2; direct spanning pada empat Windows display tetap mode alternatif.
 - Layout default: header ~5%, peta ~75%, CCTV strip ~17%, status ~3%; persentase dapat dikonfigurasi dan responsif.
 - Site, kabel, jalur, splice/terminasi, serta informasi FO/Power dari backend; data demo hanya untuk pengembangan.
 - Pan, zoom, filter lapisan, pemilihan node/edge, panel detail non-editable.
@@ -51,7 +51,7 @@ SENKOM adalah sistem monitoring infrastruktur yang menampilkan **satu peta skema
 
 ### 2.3 Asumsi dan TBD
 
-- Susunan fisik monitor: `TBD` (1×4, 2×2, atau susunan lain).
+- Topologi utama fisik: empat monitor 2×2 melalui NVD existing; mapping, input, scaling dan keterbacaan aktual belum diverifikasi. Susunan direct-display alternatif tetap memerlukan verifikasi tersendiri.
 - Resolusi, orientasi, scaling DPI dan GPU PC: `TBD`; **jangan hard-code 7680×1080**.
 - Akses internet/intranet PC Senkom dan lokasi update server: `TBD`.
 - Jumlah kamera, codec, RTSP URLs, hak akses NVR, bandwidth: `TBD`.
@@ -84,11 +84,16 @@ Semua pembatasan berlaku **di backend**, bukan sekadar menyembunyikan tombol. Ak
 | Windows Senkom PC (Electron)         |<----------+
 | Main Process: display/update/cache   | HTTPS API (read only)
 | Renderer: React schematic + CCTV     |
-| 1 window spans rectangular displays  |<---- WebRTC/HLS ----+
+| 1 continuous map + CCTV canvas       |<---- WebRTC/HLS ----+
 +--------------------------------------+                     |
                                                           Media Gateway
                                                              ^ RTSP
                                                        IP Cameras / NVR
+
+Windows Extend: operator logical display -> operator monitor
+                dedicated logical display -> NVD input -> four physical monitors (2x2)
+Electron fullscreen on selected dedicated display is a future adaptation;
+existing software spans the union of valid logical displays.
 
 Private HTTPS Update Server --> signed release/manifest --> Electron updater
 ```
@@ -132,14 +137,29 @@ Tidak harus memakai monorepo tooling kompleks pada V1. Pastikan lockfile, versi 
 - Data lokal tersimpan di folder aplikasi pengguna Windows, bukan dalam instalasi read-only.
 - Gunakan satu instance utama aplikasi, hindari multiple launch.
 
-### 5.2 Penempatan empat monitor
+### 5.2 Penempatan logical display dan empat monitor fisik
+
+Mode utama yang dituju memilih logical display input NVD secara eksplisit,
+menempatkan satu window fullscreen hanya pada bounds target, dan membiarkan
+monitor operator independen. “Display 1/2” hanya label konseptual; nomor/urutan
+Windows maupun Electron ID tidak boleh menjadi satu-satunya identitas tersimpan.
+Pilihan operator perlu persist, target ambigu perlu penyelesaian eksplisit, dan
+restart PC, reconnect NVD, perubahan EDID, resolusi serta DPI perlu ditangani.
+Kehilangan target tidak boleh diam-diam mengambil monitor operator secara
+fullscreen; fallback dan restorasi harus aman serta deterministik. UX tepatnya
+memerlukan keputusan owner. Ini persyaratan masa depan, belum implementasi Phase 1.
+NVD menangani mapping/scaling fisik, bukan Electron; kegagalan monitor output NVD
+mungkin tidak menghasilkan event display Windows.
+
+Mode direct multi-display berikut tetap merupakan alternatif dengan perilaku
+union/fallback Phase 1 yang diterima; UAT fisiknya masih terbuka:
 
 - `screen.getAllDisplays()` mengumpulkan `id`, `bounds`, `workArea`, `scaleFactor`, `rotation`.
 - Hitung *bounding rectangle* gabungan monitor yang dipilih, termasuk koordinat negatif.
 - Buat `BrowserWindow` **frameless** dengan bounds gabungan; jangan mengandalkan `setFullScreen(true)` untuk multi-monitor.
-- **Validasi bentuk monitor**: bila area display tidak membentuk persegi panjang kontinu, akan ada area window yang tidak terlihat atau celah. Tampilkan peringatan pada diagnostics dan gunakan fallback *per-display windows* jika perlu.
+- **Validasi bentuk monitor**: bila area display tidak membentuk persegi panjang kontinu, akan ada area window yang tidak terlihat atau celah. Tampilkan peringatan pada diagnostics dan gunakan fallback satu workArea primary (atau display valid pertama bila primary tidak tersedia) sesuai implementasi Phase 1; opsi *per-display windows* memerlukan desain/otorisasi terpisah.
 - Periksa perubahan display (`display-added`, `display-removed`, `display-metrics-changed`); reflow dengan debounce.
-- DPI campuran, taskbar, display sleep, dan perubahan urutan monitor harus diuji; penyimpanan mapping menggunakan fingerprint gabungan yang tidak bergantung hanya pada display ID.
+- DPI campuran, taskbar, display sleep, dan perubahan urutan monitor harus diuji; fingerprint gabungan saat ini bersifat diagnostik, bukan pilihan target yang tersimpan.
 - Default *kiosk-like* bukan kiosk OS permanen: sediakan hotkey admin terproteksi untuk keluar/diagnostik.
 
 ### 5.3 Layout
@@ -380,18 +400,18 @@ Target awal berikut **usulan**, harus disesuaikan setelah benchmark hardware:
 |---|---|
 | Startup | Tampilan peta cache muncul ≤ 15 detik pada PC target (setelah login, tanpa menunggu jaringan) |
 | Map | Pan/zoom responsif pada dataset uji minimal 100 site dan 300 edge |
-| CCTV | Minimal 8 substream simultan diuji; jumlah final mengikuti benchmark GPU/codec |
+| CCTV | Minimal 8 substream simultan **terlihat** diuji pada PC target; kamera terdaftar atau player hidden/off-page tidak menghitung; kapasitas lebih tinggi mengikuti benchmark GPU/codec |
 | Recovery | Satu stream putus tidak merusak stream lain atau peta |
 | API outage | Cache tetap tampil, indikator offline muncul ≤ 30 detik setelah deteksi kegagalan |
 | Update | Download tidak mengganggu renderer; restart hanya saat disetujui/maintenance |
-| Display | Uji empat monitor, termasuk perubahan DPI/urutan/reconnect |
+| Display | Uji dua logical display Windows dan empat output monitor fisik NVD pada mode utama, termasuk DPI/reconnect; uji direct-display alternatif bila berlaku |
 | Logging | Structured logs dengan rotation, tidak mencatat secret |
 
 Target performa tidak dijamin sebelum spesifikasi PC dan jaringan diketahui.
 
 ## 13. Acceptance criteria (Given / When / Then)
 
-**AC-01 Multi-display:** Given 4 monitor Extend Display yang membentuk bidang persegi panjang, when aplikasi startup, then satu window borderless menutupi gabungan area monitor sesuai konfigurasi, dan layout map/CCTV tidak terpotong oleh perubahan resolusi.
+**AC-01 Multi-display:** Given mode utama dengan monitor operator, logical display input NVD, dan empat monitor fisik 2×2, when aplikasi startup, then window SENKOM fullscreen terkurung pada logical display NVD terpilih, monitor operator tetap bebas, dan NVD menampilkan satu canvas map/CCTV utuh tanpa crop yang tidak diterima. Given mode alternatif empat monitor direct Extend Display yang membentuk bidang persegi panjang, when aplikasi startup, then window borderless menutupi union display sesuai konfigurasi dan layout tidak terpotong oleh perubahan resolusi. Mode utama memerlukan implementasi dan UAT fisik mendatang; penerimaan Phase 1 hanya mencakup perilaku direct-display yang telah diuji sesuai bukti historis.
 
 **AC-02 Main map:** Given published map valid, when desktop online, then peta FO + Power gabungan ditampilkan dan peta mengisi area terbesar layar.
 
@@ -411,7 +431,7 @@ Target performa tidak dijamin sebelum spesifikasi PC dan jaringan diketahui.
 
 **AC-10 Security:** Given RTSP credentials tersimpan server-side, when viewer meminta daftar kamera, then respons tidak mengandung username/password RTSP.
 
-**AC-11 Display fallback:** Given display arrangement tidak persegi panjang atau monitor terlepas, when layout terdeteksi tidak valid, then aplikasi memberikan diagnostik dan fallback yang aman, bukan blank tanpa pesan.
+**AC-11 Display fallback:** Given mode direct-display dengan geometri tidak valid, when layout terdeteksi, then diagnostik dan fallback satu workArea primary tetap aman. Given mode NVD khusus dan target hilang/ambigu, when perubahan terdeteksi, then aplikasi tidak diam-diam fullscreen pada monitor operator dan restorasi target berlangsung aman serta deterministik menurut kebijakan yang disetujui owner. Kehilangan output fisik NVD mungkin tidak terdeteksi Electron.
 
 **AC-12 Release rollback:** Given update menyebabkan kegagalan startup, when operator mengikuti runbook, then versi stabil sebelumnya dapat dipasang ulang tanpa kehilangan snapshot/config yang kompatibel.
 
@@ -423,7 +443,7 @@ Target performa tidak dijamin sebelum spesifikasi PC dan jaringan diketahui.
 - Desktop E2E: Electron launch, offline cache, fullscreen bounds, hotkey admin, renderer recovery.
 - Media: simulasi stream offline, reconnect, timeout, codec unsupported, gateway restart.
 - Release: signed installer, patch/minor/major update di testing channel, downgrade recovery manual.
-- Hardware acceptance: 4 monitor sebenarnya, mixed DPI test, GPU load, CPU/RAM, stream count, reboot, power outage.
+- Hardware acceptance: PC SENKOM target, dua logical display, input NVD dan empat monitor fisik 2×2 sebenarnya; mixed DPI, keterbacaan/crop/seam, GPU load, CPU/RAM, sedikitnya delapan substream terlihat, reconnect/restart/reboot dan power outage. Benchmark PC/rendering dan UAT fisik adalah bukti terpisah.
 
 ## 15. Tahapan implementasi untuk code generation
 
@@ -548,8 +568,8 @@ yang benar-benar tercapai. Tes NOT RUN atau INCOMPLETE tidak boleh disebut lulus
 
 ## 17. Pertanyaan terbuka sebelum deployment produksi
 
-1. Susunan 4 monitor (1×4 / 2×2), resolusi masing-masing, skala DPI, dan bezel.
-2. Spesifikasi PC Senkom: CPU, GPU, VRAM, RAM, OS build, NIC, jumlah output video.
+1. Verifikasi empat monitor fisik NVD 2×2, model/firmware NVD (dipahami Dahua), konektor/input (HDMI diharapkan), mode sinyal, mapping, scaling, resolusi, DPI, bezel dan keterbacaan. Perbedaan resolusi input/output telah diterima sebagai desain, bukan bukti UAT fisik.
+2. Ukur spesifikasi PC Senkom existing: CPU, GPU, VRAM, RAM, OS build, NIC dan logical display tujuan; tidak ada rencana mengganti PC. Kapasitas render dan sedikitnya delapan substream terlihat tetap memerlukan benchmark aktual.
 3. Akses PC ke API/media gateway/update server (internet/intranet/VPN).
 4. Jumlah kamera, codec H.264/H.265, bitrate, substream, kredensial NVR, latensi yang dapat diterima.
 5. Data site, FO/core, power circuit, dan hubungan yang benar secara fisik.
