@@ -2,6 +2,8 @@ import { isAbsolute, relative, resolve, sep } from 'node:path';
 
 export const rendererOrigin = 'senkom://app';
 export const rendererUrl = `${rendererOrigin}/`;
+export const settingsUrl = `${rendererOrigin}/settings.html`;
+export const recoveryUrl = `${rendererOrigin}/recovery.html`;
 export const contentSecurityPolicy = [
   "default-src 'none'",
   "script-src 'self'",
@@ -34,6 +36,8 @@ export function assetPath(
     if (
       pathname !== '/' &&
       pathname !== '/index.html' &&
+      pathname !== '/settings.html' &&
+      pathname !== '/recovery.html' &&
       !/^\/assets\/[a-zA-Z0-9_.-]+$/.test(pathname)
     )
       return null;
@@ -48,6 +52,20 @@ export function assetPath(
   } catch {
     return null;
   }
+}
+
+export function acceptsRoleRequest(
+  role: 'settings' | 'recovery',
+  senderUrl: string,
+  mainFrame: boolean,
+  actualCount: number,
+  expectedCount: number,
+): boolean {
+  return (
+    mainFrame &&
+    actualCount === expectedCount &&
+    senderUrl === (role === 'settings' ? settingsUrl : recoveryUrl)
+  );
 }
 
 export function acceptsInfoRequest(
