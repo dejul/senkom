@@ -5,11 +5,13 @@ const {
   Tray,
   dialog,
   screen,
+  session,
+  ipcMain,
 } = require('electron');
 const assert = require('node:assert/strict');
 const { Buffer } = require('node:buffer');
 const { createHash } = require('node:crypto');
-const { readFileSync } = require('node:fs');
+const { readFileSync, writeFileSync } = require('node:fs');
 const { chmod, mkdir, readFile, stat, writeFile } = require('node:fs/promises');
 const fsPromises = require('node:fs/promises');
 const { join, resolve } = require('node:path');
@@ -17,7 +19,25 @@ const { setTimeout } = require('node:timers');
 const { verifyPhase1 } = require('./phase1-smoke.cjs');
 
 let heldConfigRename = null;
+let heldConfigRead = null;
+let failAfterConfigRename = false;
+let configWriteOpens = 0;
 const originalRename = fsPromises.rename;
+const originalReadFile = fsPromises.readFile;
+const originalOpen = fsPromises.open;
+fsPromises.open = async (path, ...args) => {
+  if (String(path).includes('display-config.json.')) configWriteOpens++;
+  return originalOpen(path, ...args);
+};
+fsPromises.readFile = async (path, ...args) => {
+  if (heldConfigRead && String(path).endsWith('display-config.json')) {
+    const hold = heldConfigRead;
+    heldConfigRead = null;
+    hold.enter();
+    await hold.release;
+  }
+  return originalReadFile(path, ...args);
+};
 fsPromises.rename = async (source, target) => {
   if (heldConfigRename && target.endsWith('display-config.json')) {
     const hold = heldConfigRename;
@@ -25,10 +45,38 @@ fsPromises.rename = async (source, target) => {
     hold.enter();
     await hold.release;
   }
-  return originalRename(source, target);
+  await originalRename(source, target);
+  if (failAfterConfigRename && target.endsWith('display-config.json'))
+    throw new Error('Synthetic post-rename uncertainty');
 };
 
 const artifacts = resolve(__dirname, '../.artifacts');
+const roleHandlers = new Map();
+let smokeClockOffset = 0;
+if (process.env.SENKOM_SMOKE_SCENARIO === 'demo') {
+  const actualNow = Date.now;
+  Date.now = () => actualNow() + smokeClockOffset;
+  const originalHandle = ipcMain.handle.bind(ipcMain);
+  ipcMain.handle = (channel, handler) => {
+    if (channel.startsWith('settings:') || channel.startsWith('recovery:'))
+      roleHandlers.set(channel, handler);
+    return originalHandle(channel, handler);
+  };
+  const probe = resolve(artifacts, 'stage-b-ipc-probe.cjs');
+  writeFileSync(
+    probe,
+    `const { contextBridge, ipcRenderer } = require('electron');
+contextBridge.exposeInMainWorld('__stageBProbe', { invoke: (channel, ...args) => ipcRenderer.invoke(channel, ...args) });`,
+  );
+  app.whenReady().then(() => {
+    session.defaultSession.registerPreloadScript({
+      type: 'frame',
+      filePath: probe,
+      matches: ['senkom://app/*'],
+      matchOriginAsFallback: true,
+    });
+  });
+}
 let displayTray = null;
 let displayMenu = null;
 const setContextMenu = Tray.prototype.setContextMenu;
@@ -95,7 +143,8 @@ if (process.env.SENKOM_SMOKE_SCENARIO === 'published-refresh') {
   };
 }
 app.once('browser-window-created', (_event, window) => {
-  window.show = () => undefined;
+  if (process.env.SENKOM_SMOKE_SCENARIO !== 'window-visibility')
+    window.show = () => undefined;
   window.webContents.setBackgroundThrottling(false);
   const errors = [];
   window.webContents.on('preload-error', () => errors.push('preload-error'));
@@ -327,8 +376,79 @@ app.once('browser-window-created', (_event, window) => {
       }
       if (process.env.SENKOM_SMOKE_SCENARIO === 'tray-failure') {
         assert.equal(displayTray, null);
+        assert.equal(
+          BrowserWindow.getAllWindows().filter((item) =>
+            /Display (Settings|Recovery)/.test(item.getTitle()),
+          ).length,
+          0,
+        );
+        assert.equal(
+          await window.webContents.executeJavaScript(
+            'window.senkomViewer.diagnostics().then(() => false, () => true)',
+          ),
+          true,
+        );
+        assert.equal(
+          await window.webContents.executeJavaScript(
+            'typeof window.senkomSettings + "/" + typeof window.senkomRecovery',
+          ),
+          'undefined/undefined',
+        );
+        const log = join(
+          process.env.SENKOM_SMOKE_APP_DATA,
+          'SENKOM',
+          'logs/desktop.jsonl',
+        );
+        for (let i = 0; i < 20; i++) {
+          if (
+            (await readFile(log, 'utf8')).includes('display-tray-unavailable')
+          )
+            break;
+          await new Promise((done) => setTimeout(done, 25));
+        }
+        assert.match(await readFile(log, 'utf8'), /display-tray-unavailable/);
         console.log(
           'PASS Stage B tray initialization failure: viewer remains protected.',
+        );
+        app.exit(0);
+        return;
+      }
+      if (process.env.SENKOM_SMOKE_SCENARIO === 'window-visibility') {
+        const openVisible = async (label, title) => {
+          displayMenu.items.find((item) => item.label === label).click();
+          for (let i = 0; i < 200; i++) {
+            const found = BrowserWindow.getAllWindows().find((item) =>
+              item.getTitle().includes(title),
+            );
+            if (found?.isVisible() && !found.webContents.isLoading())
+              return found;
+            await new Promise((done) => setTimeout(done, 25));
+          }
+          throw new Error(`Window not visible: ${title}`);
+        };
+        window.hide();
+        const settings = await openVisible(
+          'Display Settings',
+          'Display Settings',
+        );
+        await assert.rejects(
+          settings.webContents.executeJavaScript(
+            'window.senkomSettings.read()',
+          ),
+          /AUTH_REQUIRED/,
+        );
+        const recovery = await openVisible(
+          'Display Recovery',
+          'Display Recovery',
+        );
+        await assert.rejects(
+          recovery.webContents.executeJavaScript(
+            'window.senkomRecovery.status()',
+          ),
+          /AUTH_REQUIRED/,
+        );
+        console.log(
+          'PASS Stage B visible Settings and locked Recovery with hidden Viewer.',
         );
         app.exit(0);
         return;
@@ -362,6 +482,12 @@ app.once('browser-window-created', (_event, window) => {
       const settings = await openRole('Display Settings', 'Display Settings');
       assert.equal(settings.webContents.getURL(), 'senkom://app/settings.html');
       assert.equal(
+        await settings.webContents.executeJavaScript(
+          'typeof window.__stageBProbe?.invoke',
+        ),
+        'function',
+      );
+      assert.equal(
         await window.webContents.executeJavaScript(
           'typeof window.senkomSettings + "/" + typeof window.senkomRecovery',
         ),
@@ -373,9 +499,31 @@ app.once('browser-window-created', (_event, window) => {
         ),
         ['unlock', 'read', 'save', 'lock'],
       );
+      assert.equal(
+        await settings.webContents.executeJavaScript(
+          'typeof require + "/" + typeof process',
+        ),
+        'undefined/undefined',
+      );
       await assert.rejects(
         settings.webContents.executeJavaScript('window.senkomSettings.read()'),
       );
+      const frameBlocked = await settings.webContents
+        .executeJavaScript(`new Promise((resolve) => {
+        const frame = document.createElement('iframe');
+        const timeout = setTimeout(() => { frame.remove(); resolve(null); }, 1000);
+        document.addEventListener('securitypolicyviolation', (event) => {
+          clearTimeout(timeout);
+          frame.remove();
+          resolve({ directive: event.violatedDirective, blockedURI: event.blockedURI });
+        }, { once: true });
+        frame.src = 'senkom://app/recovery.html';
+        document.body.append(frame);
+      })`);
+      assert.deepEqual(frameBlocked, {
+        directive: 'frame-src',
+        blockedURI: 'senkom',
+      });
       assert.equal(
         await settings.webContents.executeJavaScript(
           'window.senkomSettings.unlock("wrong-test-passphrase")',
@@ -393,6 +541,48 @@ app.once('browser-window-created', (_event, window) => {
       );
       assert.equal(settingsState.status, 'absent');
       assert.equal(settingsState.runtimeMode, 'direct');
+      const configPath = join(
+        process.env.SENKOM_SMOKE_APP_DATA,
+        'SENKOM',
+        'display-config.json',
+      );
+      const directRequest = {
+        expectedRevision: settingsState.revision,
+        config: { version: 1, mode: 'direct' },
+      };
+      const beforeUnauthorizedWrites = configWriteOpens;
+      await assert.rejects(
+        window.webContents.executeJavaScript(
+          `window.__stageBProbe.invoke('settings:save', ${JSON.stringify(directRequest)})`,
+        ),
+        /IPC_REJECTED/,
+      );
+      await assert.rejects(
+        settings.webContents.executeJavaScript(
+          "window.__stageBProbe.invoke('recovery:status')",
+        ),
+        /IPC_REJECTED/,
+      );
+      await assert.rejects(
+        roleHandlers.get('settings:read')({
+          sender: settings.webContents,
+          senderFrame: { url: 'senkom://app/settings.html' },
+        }),
+        /IPC_REJECTED/,
+      );
+      for (const [args, expected] of [
+        ['[]', /INVALID_INPUT/],
+        ['', /IPC_REJECTED/],
+        [`${JSON.stringify(directRequest)}, null`, /IPC_REJECTED/],
+      ])
+        await assert.rejects(
+          settings.webContents.executeJavaScript(
+            `window.__stageBProbe.invoke('settings:save'${args ? `, ${args}` : ''})`,
+          ),
+          expected,
+        );
+      await assert.rejects(stat(configPath), { code: 'ENOENT' });
+      assert.equal(configWriteOpens, beforeUnauthorizedWrites);
       const rejectedSaves = [
         'null',
         '{}',
@@ -423,12 +613,15 @@ app.once('browser-window-created', (_event, window) => {
           selectedDisplayId: settingsState.displays.find((d) => d.primary).id,
         }),
       ];
-      for (const value of rejectedSaves)
+      for (const [index, value] of rejectedSaves.entries())
         await assert.rejects(
           settings.webContents.executeJavaScript(
             `window.senkomSettings.save(${value})`,
           ),
+          index === 4 ? /STALE_DISPLAY/ : /INVALID_INPUT/,
         );
+      await assert.rejects(stat(configPath), { code: 'ENOENT' });
+      assert.equal(configWriteOpens, beforeUnauthorizedWrites);
       const foreign = new BrowserWindow({
         show: false,
         webPreferences: {
@@ -446,11 +639,32 @@ app.once('browser-window-created', (_event, window) => {
         foreign.webContents.executeJavaScript('window.senkomSettings.read()'),
       );
       foreign.destroy();
+      let settingsFocuses = 0;
+      const settingsFocus = settings.focus.bind(settings);
+      settings.focus = () => {
+        settingsFocuses++;
+        settingsFocus();
+      };
       const sameSettings = await openRole(
         'Display Settings',
         'Display Settings',
       );
       assert.equal(sameSettings.id, settings.id);
+      assert.equal(settingsFocuses, 1);
+      assert.equal(
+        BrowserWindow.getAllWindows().filter((item) =>
+          item.getTitle().includes('Display Settings'),
+        ).length,
+        1,
+      );
+      assert.equal(
+        (
+          await settings.webContents.executeJavaScript(
+            'window.senkomSettings.read()',
+          )
+        ).status,
+        'absent',
+      );
       await settings.webContents.executeJavaScript(
         `window.senkomSettings.save(${JSON.stringify({
           expectedRevision: settingsState.revision,
@@ -464,7 +678,12 @@ app.once('browser-window-created', (_event, window) => {
             config: { version: 1, mode: 'direct' },
           })})`,
         ),
+        /STALE_CONFIGURATION/,
       );
+      assert.deepEqual(JSON.parse(await readFile(configPath, 'utf8')), {
+        version: 1,
+        mode: 'direct',
+      });
       const startedState = await settings.webContents.executeJavaScript(
         'window.senkomSettings.read()',
       );
@@ -504,6 +723,13 @@ app.once('browser-window-created', (_event, window) => {
         ),
         true,
       );
+      assert.equal(
+        BrowserWindow.getAllWindows().filter((item) =>
+          item.getTitle().includes('Display Recovery'),
+        ).length,
+        0,
+      );
+      window.hide();
       const recovery = await openRole('Display Recovery', 'Display Recovery');
       assert.equal(recovery.webContents.getURL(), 'senkom://app/recovery.html');
       assert.equal(
@@ -524,15 +750,59 @@ app.once('browser-window-created', (_event, window) => {
         ),
         ['unlock', 'status', 'openSettings', 'restoreDirect', 'lock'],
       );
+      assert.equal(
+        await recovery.webContents.executeJavaScript(
+          'typeof require + "/" + typeof process',
+        ),
+        'undefined/undefined',
+      );
       await assert.rejects(
         recovery.webContents.executeJavaScript(
           'window.senkomRecovery.status()',
         ),
       );
-      window.hide();
+      const lockedRevision = (
+        await settings.webContents.executeJavaScript(
+          'window.senkomSettings.read()',
+        )
+      ).revision;
+      const lockedConfig = await readFile(configPath, 'utf8');
+      const beforeLockedWrites = configWriteOpens;
+      const beforeLockedDialog = dialog.showMessageBox;
+      let lockedDialogCalled = false;
+      dialog.showMessageBox = async () => {
+        lockedDialogCalled = true;
+        return { response: 1 };
+      };
+      try {
+        await assert.rejects(
+          recovery.webContents.executeJavaScript(
+            `window.__stageBProbe.invoke('recovery:restore-direct', ${JSON.stringify({ expectedRevision: lockedRevision })})`,
+          ),
+          /AUTH_REQUIRED/,
+        );
+        assert.equal(lockedDialogCalled, false);
+        assert.equal(await readFile(configPath, 'utf8'), lockedConfig);
+        assert.equal(configWriteOpens, beforeLockedWrites);
+      } finally {
+        dialog.showMessageBox = beforeLockedDialog;
+      }
+      let recoveryFocuses = 0;
+      const recoveryFocus = recovery.focus.bind(recovery);
+      recovery.focus = () => {
+        recoveryFocuses++;
+        recoveryFocus();
+      };
       assert.equal(
         (await openRole('Display Recovery', 'Display Recovery')).id,
         recovery.id,
+      );
+      assert.equal(recoveryFocuses, 1);
+      assert.equal(
+        BrowserWindow.getAllWindows().filter((item) =>
+          item.getTitle().includes('Display Recovery'),
+        ).length,
+        1,
       );
       assert.equal(
         await recovery.webContents.executeJavaScript(
@@ -545,6 +815,14 @@ app.once('browser-window-created', (_event, window) => {
       );
       assert.equal(recoveryState.status, 'valid');
       assert.equal(recoveryState.targetStatus, 'direct');
+      await assert.rejects(
+        recovery.webContents.executeJavaScript(
+          `window.__stageBProbe.invoke('settings:save', ${JSON.stringify({ expectedRevision: recoveryState.revision, config: { version: 1, mode: 'direct' } })})`,
+        ),
+        /IPC_REJECTED/,
+      );
+      assert.equal(await readFile(configPath, 'utf8'), lockedConfig);
+      assert.equal(configWriteOpens, beforeLockedWrites);
       await recovery.webContents.executeJavaScript(
         'window.senkomRecovery.openSettings()',
       );
@@ -614,6 +892,17 @@ app.once('browser-window-created', (_event, window) => {
           settings.webContents.executeJavaScript(
             `window.senkomSettings.save(${JSON.stringify(selectedRequest)})`,
           ),
+          /STALE_DISPLAY/,
+        );
+        screen.getAllDisplays = () => [
+          primary,
+          { ...target, bounds: { ...target.bounds, x: target.bounds.x + 1 } },
+        ];
+        await assert.rejects(
+          settings.webContents.executeJavaScript(
+            `window.senkomSettings.save(${JSON.stringify(selectedRequest)})`,
+          ),
+          /STALE_DISPLAY/,
         );
         screen.getAllDisplays = () => [primary, target];
         screen.getPrimaryDisplay = () => target;
@@ -621,6 +910,7 @@ app.once('browser-window-created', (_event, window) => {
           settings.webContents.executeJavaScript(
             `window.senkomSettings.save(${JSON.stringify(selectedRequest)})`,
           ),
+          /STALE_DISPLAY/,
         );
         screen.getPrimaryDisplay = () => primary;
         const savedDedicated = await settings.webContents.executeJavaScript(
@@ -644,11 +934,6 @@ app.once('browser-window-created', (_event, window) => {
           rotation: 0,
         },
       };
-      const configPath = join(
-        process.env.SENKOM_SMOKE_APP_DATA,
-        'SENKOM',
-        'display-config.json',
-      );
       await writeFile(configPath, '{invalid');
       const invalidSettings = await settings.webContents.executeJavaScript(
         'window.senkomSettings.read()',
@@ -701,7 +986,7 @@ app.once('browser-window-created', (_event, window) => {
           'window.senkomSettings.lock()',
         );
         releaseDialog({ response: 0, checkboxChecked: false });
-        await assert.rejects(heldRestore);
+        await assert.rejects(heldRestore, /CANCELLED/);
         await queuedRejected;
         assert.deepEqual(JSON.parse(await readFile(configPath)), dedicated);
       } finally {
@@ -718,6 +1003,7 @@ app.once('browser-window-created', (_event, window) => {
               expectedRevision: pendingRestore.revision,
             })})`,
           ),
+          /CANCELLED/,
         );
         assert.deepEqual(JSON.parse(await readFile(configPath)), dedicated);
       } finally {
@@ -728,6 +1014,18 @@ app.once('browser-window-created', (_event, window) => {
         assert.match(options.message, /Direct/);
         return { response: 1, checkboxChecked: false };
       };
+      assert.equal(
+        await settings.webContents.executeJavaScript(
+          `window.senkomSettings.unlock(${JSON.stringify(process.env.SENKOM_SMOKE_PIN)})`,
+        ),
+        true,
+      );
+      const runtimeBefore = await settings.webContents.executeJavaScript(
+        'window.senkomSettings.read()',
+      );
+      const cameraBefore = await window.webContents.executeJavaScript(
+        "Array.from(document.querySelectorAll('video'), (video) => ({src: video.currentSrc, paused: video.paused, networkState: video.networkState}))",
+      );
       const viewerBounds = window.getBounds();
       const viewerFullscreen = window.isFullScreen();
       try {
@@ -744,6 +1042,22 @@ app.once('browser-window-created', (_event, window) => {
         assert.equal(dialogCalled, true);
         assert.deepEqual(window.getBounds(), viewerBounds);
         assert.equal(window.isFullScreen(), viewerFullscreen);
+        assert.equal(runtimeBefore.runtimeMode, 'direct');
+        assert.equal(
+          (
+            await settings.webContents.executeJavaScript(
+              'window.senkomSettings.read()',
+            )
+          ).runtimeMode,
+          'direct',
+        );
+        assert.deepEqual(
+          await window.webContents.executeJavaScript(
+            "Array.from(document.querySelectorAll('video'), (video) => ({src: video.currentSrc, paused: video.paused, networkState: video.networkState}))",
+          ),
+          cameraBefore,
+        );
+        console.log(`STAGE_B_CAMERA_VIDEO_COUNT=${cameraBefore.length}`);
       } finally {
         dialog.showMessageBox = priorDialog;
       }
@@ -776,6 +1090,35 @@ app.once('browser-window-created', (_event, window) => {
         dialog.showMessageBox = priorDialog;
         await chmod(configPath, 0o666);
       }
+      const beforeUncertain = await recovery.webContents.executeJavaScript(
+        'window.senkomRecovery.status()',
+      );
+      dialog.showMessageBox = async () => ({
+        response: 1,
+        checkboxChecked: false,
+      });
+      failAfterConfigRename = true;
+      try {
+        await assert.rejects(
+          recovery.webContents.executeJavaScript(
+            `window.senkomRecovery.restoreDirect(${JSON.stringify({ expectedRevision: beforeUncertain.revision })})`,
+          ),
+          /WRITE_UNCERTAIN/,
+        );
+      } finally {
+        failAfterConfigRename = false;
+        dialog.showMessageBox = priorDialog;
+      }
+      assert.deepEqual(JSON.parse(await readFile(configPath, 'utf8')), {
+        version: 1,
+        mode: 'direct',
+      });
+      const afterUncertain = await recovery.webContents.executeJavaScript(
+        'window.senkomRecovery.status()',
+      );
+      assert.notEqual(afterUncertain.revision, beforeUncertain.revision);
+      assert.equal(afterUncertain.status, 'valid');
+      await writeFile(configPath, JSON.stringify(dedicated));
       assert.equal(window.isVisible(), false);
       assert.ok(!displayTray.isDestroyed());
       await writeFile(
@@ -789,8 +1132,21 @@ app.once('browser-window-created', (_event, window) => {
       const reloadedSettings = new Promise((done) =>
         settings.webContents.once('did-finish-load', done),
       );
+      let enterRead;
+      let releaseRead;
+      const readEntered = new Promise((done) => (enterRead = done));
+      const readReleased = new Promise((done) => (releaseRead = done));
+      heldConfigRead = { enter: enterRead, release: readReleased };
+      const pendingOldRead = roleHandlers.get('settings:read')({
+        sender: settings.webContents,
+        senderFrame: settings.webContents.mainFrame,
+      });
+      const oldReadRejected = assert.rejects(pendingOldRead, /AUTH_REQUIRED/);
+      await readEntered;
       settings.webContents.reload();
       await reloadedSettings;
+      releaseRead();
+      await oldReadRejected;
       await assert.rejects(
         settings.webContents.executeJavaScript('window.senkomSettings.read()'),
       );
@@ -820,8 +1176,17 @@ app.once('browser-window-created', (_event, window) => {
       const settingsClosed = new Promise((done) =>
         settings.once('closed', done),
       );
+      const destroyedSender = settings.webContents;
+      const destroyedFrame = destroyedSender.mainFrame;
       settings.close();
       await settingsClosed;
+      await assert.rejects(
+        roleHandlers.get('settings:read')({
+          sender: destroyedSender,
+          senderFrame: destroyedFrame,
+        }),
+        /IPC_REJECTED/,
+      );
       const closingSettings = await openRole(
         'Display Settings',
         'Display Settings',
@@ -914,6 +1279,51 @@ app.once('browser-window-created', (_event, window) => {
         resolve(artifacts, 'admin-mobile.png'),
         (await admin.webContents.capturePage()).toPNG(),
       );
+      const expiringSettings = await openRole(
+        'Display Settings',
+        'Display Settings',
+      );
+      assert.equal(
+        await expiringSettings.webContents.executeJavaScript(
+          `window.senkomSettings.unlock(${JSON.stringify(process.env.SENKOM_SMOKE_PIN)})`,
+        ),
+        true,
+      );
+      const expiringState =
+        await expiringSettings.webContents.executeJavaScript(
+          'window.senkomSettings.read()',
+        );
+      const beforeExpiry = await readFile(configPath, 'utf8');
+      const beforeExpiryWrites = configWriteOpens;
+      smokeClockOffset += 30_000;
+      assert.equal(
+        (await openRole('Display Settings', 'Display Settings')).id,
+        expiringSettings.id,
+      );
+      smokeClockOffset += 30_100;
+      await assert.rejects(
+        expiringSettings.webContents.executeJavaScript(
+          `window.__stageBProbe.invoke('settings:save', ${JSON.stringify({ expectedRevision: expiringState.revision, config: { version: 1, mode: 'direct' } })})`,
+        ),
+        /AUTH_REQUIRED/,
+      );
+      assert.equal(await readFile(configPath, 'utf8'), beforeExpiry);
+      assert.equal(configWriteOpens, beforeExpiryWrites);
+      await assert.rejects(
+        recovery.webContents.executeJavaScript(
+          'window.senkomRecovery.status()',
+        ),
+        /AUTH_REQUIRED/,
+      );
+      assert.equal(
+        await recovery.webContents.executeJavaScript(
+          `window.senkomRecovery.unlock(${JSON.stringify(process.env.SENKOM_SMOKE_PIN)})`,
+        ),
+        true,
+      );
+      const beforeViewerFailure = await readFile(configPath, 'utf8');
+      const viewerBoundsBeforeFailure = window.getBounds();
+      const viewerFullscreenBeforeFailure = window.isFullScreen();
       const viewerGone = new Promise((done) =>
         window.webContents.once('render-process-gone', done),
       );
@@ -924,6 +1334,9 @@ app.once('browser-window-created', (_event, window) => {
         'Display Recovery',
       );
       assert.equal(recoveryAfterViewerFailure.id, recovery.id);
+      assert.equal(await readFile(configPath, 'utf8'), beforeViewerFailure);
+      assert.deepEqual(window.getBounds(), viewerBoundsBeforeFailure);
+      assert.equal(window.isFullScreen(), viewerFullscreenBeforeFailure);
       assert.equal(
         (
           await recovery.webContents.executeJavaScript(

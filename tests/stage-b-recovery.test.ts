@@ -1,6 +1,28 @@
 import { randomBytes, scryptSync } from 'node:crypto';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { AdminGate } from '../apps/desktop/electron/admin';
+
+const verifier = vi.hoisted(() => ({ started: 0, active: 0, maximum: 0 }));
+vi.mock('node:crypto', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:crypto')>();
+  return {
+    ...actual,
+    scrypt: (
+      pin: string,
+      salt: Buffer,
+      length: number,
+      callback: (error: Error | null, result: Buffer) => void,
+    ) => {
+      verifier.started++;
+      verifier.active++;
+      verifier.maximum = Math.max(verifier.maximum, verifier.active);
+      return actual.scrypt(pin, salt, length, (error, result) => {
+        verifier.active--;
+        callback(error, result);
+      });
+    },
+  };
+});
 
 const credential = () => {
   const salt = randomBytes(16);
@@ -55,6 +77,7 @@ it('SB-NEG19/21/24: revokes document grant and in-flight verification', async ()
 });
 
 it('SB-NEG23: concurrent role attempts cannot evade shared admission', async () => {
+  verifier.started = verifier.active = verifier.maximum = 0;
   let now = 1_000_000;
   const gate = new AdminGate(credential(), () => now);
   const attempts = await Promise.all(
@@ -68,6 +91,8 @@ it('SB-NEG23: concurrent role attempts cannot evade shared admission', async () 
     ),
   );
   expect(attempts.every((accepted) => !accepted)).toBe(true);
+  expect(verifier.started).toBe(1);
+  expect(verifier.maximum).toBe(1);
   for (let i = 0; i < 4; i++)
     expect(await gate.unlock('wrong-test-passphrase', 'viewer', {}, 1)).toBe(
       false,
@@ -75,8 +100,12 @@ it('SB-NEG23: concurrent role attempts cannot evade shared admission', async () 
   expect(
     await gate.unlock('synthetic-test-passphrase', 'recovery', {}, 1),
   ).toBe(false);
+  expect(verifier.started).toBe(5);
   now += 60_000;
   expect(
     await gate.unlock('synthetic-test-passphrase', 'recovery', {}, 1),
   ).toBe(true);
+  expect(verifier.started).toBe(6);
+  expect(verifier.active).toBe(0);
+  expect(verifier.maximum).toBe(1);
 });
