@@ -1,13 +1,18 @@
 import {
   app,
   BrowserWindow,
+  dialog,
   ipcMain,
+  Menu,
   net,
   protocol,
   safeStorage,
   screen,
   session,
+  Tray,
 } from 'electron';
+import { createHash } from 'node:crypto';
+import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { FoundationInfo } from '@senkom/shared-types';
@@ -23,11 +28,27 @@ import {
   acceptsInfoRequest,
   assetPath,
   contentSecurityPolicy,
+  acceptsRoleRequest,
+  recoveryUrl,
   rendererUrl,
+  settingsUrl,
 } from './security';
 import { planDisplays } from './displays';
 import { loadPublishedCache, loadSnapshot } from './storage';
 import { AdminGate, readAdminCredential } from './admin';
+import {
+  displayConfigFilename,
+  maxDisplayConfigBytes,
+  readDisplayConfig,
+  validateDisplayConfig,
+  writeDisplayConfig,
+} from './display-config';
+import type { ConfigRead, DisplayConfig } from './display-config';
+import {
+  deploymentIntent,
+  recordCurrentSessionSelection,
+  resolveDedicatedTarget,
+} from './display-policy';
 import { readApiOrigin } from './api-origin';
 import { issuePlaybackSession } from './playback-session';
 import {
@@ -52,10 +73,138 @@ protocol.registerSchemesAsPrivileged([
   },
 ]);
 
+type Role = 'settings' | 'recovery';
+const digest = (value: string | Buffer) =>
+  createHash('sha256').update(value).digest('hex');
+const exact = (
+  value: unknown,
+  names: string[],
+): value is Record<string, unknown> =>
+  typeof value === 'object' &&
+  value !== null &&
+  !Array.isArray(value) &&
+  Object.keys(value).sort().join(',') === names.sort().join(',');
+const revisionInput = (value: unknown): value is string =>
+  typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+
+async function configState(directory: string): Promise<{
+  read: ConfigRead;
+  revision?: string;
+}> {
+  const read = await readDisplayConfig(directory);
+  if (read.status === 'oversized' || read.status === 'read_failure')
+    return { read };
+  if (read.status === 'absent')
+    return { read, revision: digest('display-config:absent') };
+  try {
+    const path = join(directory, displayConfigFilename);
+    if ((await stat(path)).size > maxDisplayConfigBytes) return { read };
+    const raw = await readFile(path);
+    if (raw.length > maxDisplayConfigBytes) return { read };
+    return {
+      read,
+      revision: digest(Buffer.concat([Buffer.from(read.status), raw])),
+    };
+  } catch {
+    return { read };
+  }
+}
+
+function currentDisplays(): {
+  displays: DisplayInfo[];
+  primaryId: number;
+  revision: string;
+} | null {
+  const displays = screen.getAllDisplays().map((d): DisplayInfo => ({
+    id: d.id,
+    label: d.label,
+    bounds: d.bounds,
+    workArea: d.workArea,
+    scaleFactor: d.scaleFactor,
+    rotation: d.rotation,
+  }));
+  const primaryId = screen.getPrimaryDisplay().id;
+  if (
+    displays.length < 1 ||
+    displays.length > 16 ||
+    !displays.some((d) => d.id === primaryId) ||
+    new Set(displays.map((d) => d.id)).size !== displays.length ||
+    displays.some(
+      (d) =>
+        !Number.isSafeInteger(d.id) ||
+        d.label.length > 128 ||
+        !Number.isSafeInteger(d.bounds.x) ||
+        !Number.isSafeInteger(d.bounds.y) ||
+        !Number.isSafeInteger(d.bounds.width) ||
+        !Number.isSafeInteger(d.bounds.height) ||
+        d.bounds.width <= 0 ||
+        d.bounds.height <= 0,
+    )
+  )
+    return null;
+  return {
+    displays,
+    primaryId,
+    revision: digest(JSON.stringify({ displays, primaryId })),
+  };
+}
+
+function saveRequest(value: unknown): {
+  expectedRevision: string;
+  config: DisplayConfig;
+  displayRevision?: string;
+  selectedDisplayId?: number;
+} | null {
+  if (
+    !exact(value, ['expectedRevision', 'config']) &&
+    !exact(value, [
+      'expectedRevision',
+      'config',
+      'displayRevision',
+      'selectedDisplayId',
+    ])
+  )
+    return null;
+  try {
+    if (Buffer.byteLength(JSON.stringify(value)) > maxDisplayConfigBytes)
+      return null;
+  } catch {
+    return null;
+  }
+  if (!revisionInput(value.expectedRevision)) return null;
+  const parsed = validateDisplayConfig(value.config);
+  if (parsed.status !== 'valid') return null;
+  if (
+    parsed.config.mode === 'direct' &&
+    exact(value, ['expectedRevision', 'config'])
+  )
+    return { expectedRevision: value.expectedRevision, config: parsed.config };
+  if (
+    parsed.config.mode === 'dedicated' &&
+    exact(value, [
+      'expectedRevision',
+      'config',
+      'displayRevision',
+      'selectedDisplayId',
+    ]) &&
+    revisionInput(value.displayRevision) &&
+    Number.isSafeInteger(value.selectedDisplayId)
+  )
+    return {
+      expectedRevision: value.expectedRevision,
+      config: parsed.config,
+      displayRevision: value.displayRevision,
+      selectedDisplayId: value.selectedDisplayId as number,
+    };
+  return null;
+}
+
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   let window: BrowserWindow | null = null;
+  let tray: Tray | null = null;
+  let viewerDocument = 0;
   let exiting = false;
   app.on('second-instance', () => {
     if (window?.isMinimized()) window.restore();
@@ -68,6 +217,21 @@ if (!app.requestSingleInstanceLock()) {
       const admin = new AdminGate(
         await readAdminCredential(join(directory, 'admin-auth.json')),
       );
+      const roleWindows: Record<Role, BrowserWindow | null> = {
+        settings: null,
+        recovery: null,
+      };
+      const documents: Record<Role, number> = { settings: 0, recovery: 0 };
+      const failedRoles: Record<Role, boolean> = {
+        settings: false,
+        recovery: false,
+      };
+      app.on('before-quit', () => {
+        exiting = true;
+        admin.lockAll();
+        tray?.destroy();
+        tray = null;
+      });
       const { profile, invalid } = await readProfile(directory);
       if (invalid) logger.write('view-profile-rejected');
       const api = await readApiOrigin(directory);
@@ -172,6 +336,10 @@ if (!app.requestSingleInstanceLock()) {
       window.removeMenu();
       window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
       window.webContents.on('will-navigate', (event) => event.preventDefault());
+      window.webContents.on('did-start-navigation', () => {
+        viewerDocument++;
+        admin.lock('viewer');
+      });
       window.webContents.on('will-attach-webview', (event) =>
         event.preventDefault(),
       );
@@ -203,13 +371,18 @@ if (!app.requestSingleInstanceLock()) {
         });
         if (lastRecovery && Date.now() - lastRecovery < 60000) {
           logger.write('renderer-recovery-limit');
-          exiting = true;
-          void logger.flush().finally(() => app.exit(1));
+          if (!tray) {
+            exiting = true;
+            void logger.flush().finally(() => app.exit(1));
+          }
         } else {
           lastRecovery = Date.now();
           setTimeout(() => {
             if (window && !window.isDestroyed())
-              void window.loadURL(rendererUrl).catch(() => app.exit(1));
+              void window.loadURL(rendererUrl).catch(() => {
+                logger.write('renderer-reload-failed');
+                if (!tray) app.exit(1);
+              });
           }, 1000);
         }
       });
@@ -235,7 +408,11 @@ if (!app.requestSingleInstanceLock()) {
         });
       };
       const requireAdmin = () => {
-        if (!admin.unlocked) throw new Error('Admin authorization required');
+        if (
+          !window ||
+          !admin.authorized('viewer', window.webContents, viewerDocument)
+        )
+          throw new Error('Admin authorization required');
       };
       handle('foundation:info', 0, (): FoundationInfo => ({
         version: app.getVersion(),
@@ -354,7 +531,12 @@ if (!app.requestSingleInstanceLock()) {
         }
       });
       handle('viewer:unlock', 1, async (pin) => {
-        const accepted = await admin.unlock(pin);
+        const accepted = await admin.unlock(
+          pin,
+          'viewer',
+          window!.webContents,
+          viewerDocument,
+        );
         logger.write('admin-unlock', { accepted });
         return accepted;
       });
@@ -391,6 +573,376 @@ if (!app.requestSingleInstanceLock()) {
         await logger.flush();
         app.quit();
       });
+
+      const roleWindow = (role: Role) => {
+        const existing = roleWindows[role];
+        if (existing && !existing.isDestroyed()) return existing;
+        const created = new BrowserWindow({
+          width: 520,
+          height: role === 'settings' ? 650 : 440,
+          minWidth: 420,
+          minHeight: 340,
+          show: false,
+          title:
+            role === 'settings'
+              ? 'SENKOM Display Settings'
+              : 'SENKOM Display Recovery',
+          backgroundColor: '#101c2b',
+          webPreferences: {
+            preload: join(__dirname, `${role}-preload.js`),
+            contextIsolation: true,
+            nodeIntegration: false,
+            sandbox: true,
+            webSecurity: true,
+            allowRunningInsecureContent: false,
+            webviewTag: false,
+            devTools: false,
+          },
+        });
+        roleWindows[role] = created;
+        created.removeMenu();
+        created.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+        created.webContents.on('will-navigate', (event) => {
+          event.preventDefault();
+          admin.lock(role);
+        });
+        created.webContents.on('will-attach-webview', (event) =>
+          event.preventDefault(),
+        );
+        created.webContents.on('did-start-navigation', () => {
+          documents[role]++;
+          admin.lock(role);
+        });
+        created.webContents.on('render-process-gone', () => {
+          failedRoles[role] = true;
+          documents[role]++;
+          admin.lock(role);
+          logger.write(`${role}-renderer-stopped`);
+        });
+        created.webContents.on('did-finish-load', () => {
+          failedRoles[role] = false;
+        });
+        created.webContents.on('destroyed', () => {
+          documents[role]++;
+          admin.lock(role);
+        });
+        created.on('closed', () => {
+          documents[role]++;
+          admin.lock(role);
+          if (roleWindows[role] === created) roleWindows[role] = null;
+        });
+        created.once('ready-to-show', () => created.show());
+        void created
+          .loadURL(role === 'settings' ? settingsUrl : recoveryUrl)
+          .catch(() => {
+            logger.write(`${role}-load-failed`);
+          });
+        return created;
+      };
+      const showRole = (role: Role) => {
+        const current = roleWindows[role];
+        if (current && !current.isDestroyed()) {
+          if (failedRoles[role]) {
+            failedRoles[role] = false;
+            void current
+              .loadURL(role === 'settings' ? settingsUrl : recoveryUrl)
+              .catch(() => logger.write(`${role}-load-failed`));
+          }
+          if (current.isMinimized()) current.restore();
+          current.show();
+          current.focus();
+          return;
+        }
+        roleWindow(role);
+      };
+      const trustedRole = (
+        role: Role,
+        event: Electron.IpcMainInvokeEvent,
+        count: number,
+        expected: number,
+      ) => {
+        const current = roleWindows[role];
+        if (
+          !current ||
+          current.isDestroyed() ||
+          event.sender !== current.webContents ||
+          !acceptsRoleRequest(
+            role,
+            event.senderFrame?.url ?? '',
+            event.senderFrame === current.webContents.mainFrame,
+            count,
+            expected,
+          )
+        )
+          throw new Error('IPC_REJECTED');
+        return { owner: current.webContents, document: documents[role] };
+      };
+      const requireRole = (
+        role: Role,
+        owner: Electron.WebContents,
+        document: number,
+      ) => {
+        if (
+          owner.isDestroyed() ||
+          roleWindows[role]?.webContents !== owner ||
+          documents[role] !== document ||
+          !admin.authorized(role, owner, document)
+        )
+          throw new Error('AUTH_REQUIRED');
+      };
+      const roleHandle = (
+        role: Role,
+        channel: string,
+        count: number,
+        callback: (
+          owner: Electron.WebContents,
+          document: number,
+          ...args: unknown[]
+        ) => unknown,
+      ) => {
+        ipcMain.handle(channel, async (event, ...args: unknown[]) => {
+          const { owner, document } = trustedRole(
+            role,
+            event,
+            args.length,
+            count,
+          );
+          return callback(owner, document, ...args);
+        });
+      };
+      const snapshot = () => {
+        const value = currentDisplays();
+        if (!value) throw new Error('CONFIG_UNAVAILABLE');
+        return value;
+      };
+      const readSettings = async () => {
+        const state = await configState(directory);
+        const current = snapshot();
+        const intent = deploymentIntent(state.read);
+        return {
+          status: state.read.status,
+          desired:
+            state.read.status === 'valid' ? state.read.config : undefined,
+          revision: state.revision,
+          displays: current.displays.map((d) => ({
+            id: d.id,
+            label: d.label,
+            bounds: d.bounds,
+            scaleFactor: d.scaleFactor,
+            rotation: d.rotation,
+            primary: d.id === current.primaryId,
+          })),
+          displayRevision: current.revision,
+          targetStatus:
+            intent.mode === 'dedicated'
+              ? resolveDedicatedTarget(
+                  intent.config,
+                  current.displays,
+                  current.primaryId,
+                ).status
+              : intent.mode,
+          runtimeMode: 'direct' as const,
+        };
+      };
+      let writeQueue: Promise<void> = Promise.resolve();
+      let waitingWrites = 0;
+      const serialize = <T>(task: () => Promise<T>): Promise<T> => {
+        if (waitingWrites >= 8) throw new Error('CONFIG_UNAVAILABLE');
+        waitingWrites++;
+        const result = writeQueue.then(task, task);
+        writeQueue = result.then(
+          () => {
+            waitingWrites--;
+          },
+          () => {
+            waitingWrites--;
+          },
+        );
+        return result;
+      };
+      const persist = async (config: DisplayConfig) => {
+        const result = await writeDisplayConfig(directory, config);
+        const observed = await configState(directory);
+        if (
+          result.status !== 'saved' ||
+          observed.read.status !== 'valid' ||
+          JSON.stringify(observed.read.config) !== JSON.stringify(config) ||
+          !observed.revision
+        )
+          throw new Error('WRITE_UNCERTAIN');
+        return {
+          status: 'saved' as const,
+          revision: observed.revision,
+          readback: observed.read.config,
+        };
+      };
+      for (const role of ['settings', 'recovery'] as const) {
+        roleHandle(role, `${role}:unlock`, 1, async (owner, document, pin) => {
+          const accepted = await admin.unlock(pin, role, owner, document);
+          if (
+            !accepted ||
+            owner.isDestroyed() ||
+            roleWindows[role]?.webContents !== owner ||
+            documents[role] !== document
+          ) {
+            return false;
+          }
+          logger.write(`${role}-unlock`, { accepted: true });
+          return true;
+        });
+        roleHandle(role, `${role}:lock`, 0, () => {
+          admin.lock(role);
+          return { status: 'locked' };
+        });
+      }
+      roleHandle('settings', 'settings:read', 0, async (owner, document) => {
+        requireRole('settings', owner, document);
+        const result = await readSettings();
+        requireRole('settings', owner, document);
+        return result;
+      });
+      roleHandle('settings', 'settings:save', 1, (owner, document, input) => {
+        requireRole('settings', owner, document);
+        const request = saveRequest(input);
+        if (!request) throw new Error('INVALID_INPUT');
+        return serialize(async () => {
+          requireRole('settings', owner, document);
+          const before = await configState(directory);
+          requireRole('settings', owner, document);
+          if (!before.revision) throw new Error('CONFIG_UNAVAILABLE');
+          if (before.read.status !== 'absent' && before.read.status !== 'valid')
+            throw new Error('CONFIG_UNAVAILABLE');
+          if (before.revision !== request.expectedRevision)
+            throw new Error('STALE_CONFIGURATION');
+          let config = request.config;
+          if (config.mode === 'dedicated') {
+            const current = snapshot();
+            if (current.revision !== request.displayRevision)
+              throw new Error('STALE_DISPLAY');
+            const selection = recordCurrentSessionSelection(
+              request.selectedDisplayId!,
+              current.displays,
+              current.primaryId,
+            );
+            if (!selection) throw new Error('STALE_DISPLAY');
+            config = {
+              version: 1,
+              mode: 'dedicated',
+              selectedByOperator: true,
+              target: selection.target,
+            };
+            if (
+              resolveDedicatedTarget(
+                config,
+                current.displays,
+                current.primaryId,
+                selection,
+              ).status !== 'current_session_candidate'
+            )
+              throw new Error('STALE_DISPLAY');
+          }
+          requireRole('settings', owner, document);
+          if ((await configState(directory)).revision !== before.revision)
+            throw new Error('STALE_CONFIGURATION');
+          requireRole('settings', owner, document);
+          const result = await persist(config);
+          requireRole('settings', owner, document);
+          return result;
+        });
+      });
+      roleHandle('recovery', 'recovery:status', 0, async (owner, document) => {
+        requireRole('recovery', owner, document);
+        const state = await configState(directory);
+        const intent = deploymentIntent(state.read);
+        const current = currentDisplays();
+        requireRole('recovery', owner, document);
+        return {
+          status: state.read.status,
+          revision: state.revision,
+          targetStatus:
+            intent.mode === 'dedicated'
+              ? current
+                ? resolveDedicatedTarget(
+                    intent.config,
+                    current.displays,
+                    current.primaryId,
+                  ).status
+                : 'invalid_snapshot'
+              : intent.mode,
+        };
+      });
+      roleHandle('recovery', 'recovery:open-settings', 0, (owner, document) => {
+        requireRole('recovery', owner, document);
+        showRole('settings');
+        return { status: 'opened' };
+      });
+      roleHandle(
+        'recovery',
+        'recovery:restore-direct',
+        1,
+        (owner, document, input) => {
+          requireRole('recovery', owner, document);
+          if (
+            !exact(input, ['expectedRevision']) ||
+            !revisionInput(input.expectedRevision)
+          )
+            throw new Error('INVALID_INPUT');
+          const expectedRevision = input.expectedRevision;
+          return serialize(async () => {
+            requireRole('recovery', owner, document);
+            const before = await configState(directory);
+            requireRole('recovery', owner, document);
+            if (!before.revision) throw new Error('CONFIG_UNAVAILABLE');
+            if (before.revision !== expectedRevision)
+              throw new Error('STALE_CONFIGURATION');
+            if (
+              before.read.status === 'valid' &&
+              before.read.config.mode === 'direct'
+            )
+              return { status: 'already_direct', revision: before.revision };
+            const current = roleWindows.recovery;
+            if (!current || current.isDestroyed())
+              throw new Error('AUTH_REQUIRED');
+            const choice = await dialog.showMessageBox(current, {
+              type: 'warning',
+              title: 'Simpan konfigurasi Direct',
+              message: 'Ganti konfigurasi tersimpan menjadi Direct?',
+              detail:
+                'Tampilan aktif tidak dipindah. Konfigurasi lama akan diganti.',
+              buttons: ['Batal', 'Simpan Direct'],
+              defaultId: 0,
+              cancelId: 0,
+              noLink: true,
+            });
+            requireRole('recovery', owner, document);
+            if (choice.response !== 1) throw new Error('CANCELLED');
+            if ((await configState(directory)).revision !== before.revision)
+              throw new Error('STALE_CONFIGURATION');
+            requireRole('recovery', owner, document);
+            const result = await persist({ version: 1, mode: 'direct' });
+            requireRole('recovery', owner, document);
+            return { status: result.status, revision: result.revision };
+          });
+        },
+      );
+
+      try {
+        const icon = await app.getFileIcon(process.execPath, { size: 'small' });
+        if (icon.isEmpty()) throw new Error('Tray icon unavailable');
+        tray = new Tray(icon);
+        tray.setToolTip('SENKOM Display');
+        tray.setContextMenu(
+          Menu.buildFromTemplate([
+            { label: 'Display Settings', click: () => showRole('settings') },
+            { label: 'Display Recovery', click: () => showRole('recovery') },
+          ]),
+        );
+        logger.write('display-tray-ready');
+      } catch {
+        tray?.destroy();
+        tray = null;
+        logger.write('display-tray-unavailable');
+      }
 
       const reflow = () => {
         clearTimeout(reflowTimer);

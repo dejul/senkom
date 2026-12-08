@@ -29,9 +29,13 @@ export async function readAdminCredential(
 
 export class AdminGate {
   private attempts: number[] = [];
-  private expires = 0;
+  private grants = new Map<
+    'viewer' | 'settings' | 'recovery',
+    { owner: object; document: number; expires: number }
+  >();
   private busy = false;
-  private lockVersion = 0;
+  private versions = { viewer: 0, settings: 0, recovery: 0 };
+  private readonly defaultOwner = {};
   constructor(
     private credential: AdminCredential | null,
     private now = Date.now,
@@ -40,13 +44,36 @@ export class AdminGate {
     return this.credential !== null;
   }
   get unlocked(): boolean {
-    return this.now() < this.expires;
+    return this.authorized('viewer', this.defaultOwner, 0);
   }
-  lock(): void {
-    this.expires = 0;
-    this.lockVersion++;
+  authorized(
+    role: 'viewer' | 'settings' | 'recovery',
+    owner: object,
+    document: number,
+  ): boolean {
+    const grant = this.grants.get(role);
+    return Boolean(
+      grant &&
+      grant.owner === owner &&
+      grant.document === document &&
+      this.now() < grant.expires,
+    );
   }
-  async unlock(pin: unknown): Promise<boolean> {
+  lock(role: 'viewer' | 'settings' | 'recovery' = 'viewer'): void {
+    this.grants.delete(role);
+    this.versions[role]++;
+  }
+  lockAll(): void {
+    this.lock('viewer');
+    this.lock('settings');
+    this.lock('recovery');
+  }
+  async unlock(
+    pin: unknown,
+    role: 'viewer' | 'settings' | 'recovery' = 'viewer',
+    owner: object = this.defaultOwner,
+    document = 0,
+  ): Promise<boolean> {
     const now = this.now();
     this.attempts = this.attempts.filter((time) => now - time < 60000);
     if (
@@ -59,7 +86,7 @@ export class AdminGate {
       return false;
     this.attempts.push(now);
     this.busy = true;
-    const lockVersion = this.lockVersion;
+    const version = this.versions[role];
     try {
       const hash = (await derive(
         pin,
@@ -67,11 +94,15 @@ export class AdminGate {
         64,
       )) as Buffer;
       if (
-        lockVersion !== this.lockVersion ||
+        version !== this.versions[role] ||
         !timingSafeEqual(hash, Buffer.from(this.credential.hash, 'hex'))
       )
         return false;
-      this.expires = this.now() + 60000;
+      this.grants.set(role, {
+        owner,
+        document,
+        expires: this.now() + 60000,
+      });
       this.attempts = [];
       return true;
     } finally {
