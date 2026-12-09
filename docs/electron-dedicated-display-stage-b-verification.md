@@ -1,4 +1,20 @@
-# Electron Dedicated Display Stage B — premerge verification
+# Electron Dedicated Display Stage B — verification
+
+## Final postmerge verification (2026-12-09)
+
+Status: **POSTMERGE TECHNICAL VERIFIED — FORMAL CLOSURE PENDING DOCUMENTATION PR MERGE**. This documentation-only closure PR records the result. Stage B becomes formally VERIFIED AND CLOSED only after this PR is manually merged and its required CI passes on the merge SHA. At this record, SB-AC01–31 PASS and SB-AC32 remains PARTIAL because formal documentation integration is pending.
+
+Owner `dejul` reviewed cumulative 15-path PR #105 diff, including all protected paths and both sensitive preloads, on exact head `f0a0516a30391ad338e282566dd804dcef672878` (tree `f58bfbd465ff548ae5b40d99cdf82a23223dea14`). Owner's PR review comment explicitly recorded **ACCEPT** at 2026-12-08T11:43:19Z; GitHub classified the review as COMMENTED. Owner manually merged PR #105 at 2026-12-08T11:43:34Z into `main` as `94a15fd8ff41fe6886ba44310e60f5d044197d54`. Merge has baseline `cb15aeb5a740d8024b618d7a1fb15477112b2f63` and approved head as parents. Its tree exactly equals the reviewed tree. No intervening commit followed on `origin/main` at postmerge preflight.
+
+[Exact-merge-SHA CI 48052530393](https://github.com/dejul/senkom/actions/runs/48052530393), event `push` on `main`, completed success: 16/16 mandatory steps PASS, zero failed, skipped, cancelled, pending, or missing. CI completed normal locked Composer installation, optimized autoload, `postAutoloadDump`, and Laravel package discovery. Earlier PR/push CI 48047656423/48047646695 remains premerge evidence for the approved head.
+
+Fresh isolated verification at the merge SHA: Node 24.22.2/npm 11.19.1 `npm ci` exit 0; PHP 8.4.26/Composer 2.11.1 standard locked `install --no-interaction --prefer-dist` exit 0 in 432.676 s with 103 locked packages, optimized autoload, scripts, and package discovery. Vitest 350/350, schema 33/33, browser retry, ESLint/Prettier/contracts, typecheck/build, seven actual Windows Electron scenarios, separate tray-failure and visible-window scenarios, PHP lint, Composer strict validation/platform, disposable MySQL migration/seed, PHPUnit 157 tests/4,404 assertions/zero skips, and HTTP smoke 2/2 all exit 0. SB-NEG01–32 were reexecuted via focused tests and actual Electron smoke, including owner-approved synthetic subframe-handler rejection plus actual CSP iframe denial for SB-NEG07. Four fresh full/production npm and Composer audits returned valid JSON, exit 0, zero findings. npm and Composer lock SHA-256 remain `5d285bc3f95d43a7c298140986992cbe9c6c22036e06d8fc6c4a1489c47be6f9` and `6157762c3193755c5fd16f21b70d3fb1ad5b9f635c03e1692a7054d993cecca8`.
+
+External postmerge evidence: `D:\BSD\Project\Web\www\senkom-recovery\stage-b-final-postmerge-verification-20261209T011132Z`. Contract, prior implementation, and premerge remediation manifests remained valid at 22/22, 10/10, and 33/33. No production source, test behavior, dependency, lockfile, workflow, Stage A contract, or unrelated Phase 3 file changed in this closure branch.
+
+Owner accepted these verification limits: one physical monitor; synthetic multi-display fixtures; zero active video elements in restore smoke; active CCTV playback restoration and physical NVD integration not verified. Tray-failure injection proves safe denial and diagnostics, not deployment recovery readiness. D-14 and physical deployment verification remain separate. Stage C/D and unrelated Phase 3 work did not advance.
+
+## Historical premerge record
 
 Status at `e070e489`: **PREMERGE VERIFICATION BLOCKED — ADDITIONAL EVIDENCE REQUIRED**. Original report claimed local PASS for SB-AC01–29 and 32/32 negative cases. Subsequent targeted review found 15 complete cases, 16 partial cases, and one case tested through a different operation. Historical exact-head CI passed 16/16; it does not fill missing negative assertions. Owner review remains pending; no merge authorized.
 
