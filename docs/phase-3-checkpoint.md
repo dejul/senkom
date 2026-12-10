@@ -1,5 +1,11 @@
 # Checkpoint Phase 3
 
+## Carbon dependency remediation postmerge (2026-12-10)
+
+Status: **CARBON DEPENDENCY REMEDIATION POSTMERGE VERIFIED — FORMAL CLOSURE PENDING**. [PR #107](https://github.com/dejul/senkom/pull/107) head `8df6324bfbb444da1477d02499ad13ec62b8bd18` diterima owner `dejul` melalui review `COMMENTED` dan komentar ACCEPT sebelum merge manual `78176c939e2aec78a504d15dc544c61ea3b8f907`. Tree head dan merge identik `6250695f0489796f02135731fbc35bf3d16797b5`; hanya `apps/api/composer.lock` berubah, `nesbot/carbon` 3.15.1 ke 3.15.2. [CI merge-SHA](https://github.com/dejul/senkom/actions/runs/48481845949) sukses 16/16 pemeriksaan wajib, tanpa skip. Audit Composer dan npm penuh/produksi nihil temuan; regresi lokal pada merge SHA lulus. [Matriks CR-PM01–CR-PM24](phase-3-verification.md#carbon-dependency-remediation-postmerge-verification-2026-12-10) dan bukti eksternal: `D:\BSD\Project\Web\www\senkom-recovery\composer-carbon-postmerge-20261210-124843`.
+
+Branch dokumentasi `docs/composer-carbon-remediation-closure` mengubah dua dokumen Phase 3 saja. Closure formal menunggu CI exact-head branch dokumentasi, review owner, merge manual, lalu CI exact-merge-SHA. Stage C tetap **IMPLEMENTATION BLOCKED — DEPENDENCY REMEDIATION PENDING FORMAL CLOSURE**; WIP 13 file terjaga, baseline reconciliation dan implementasi Stage C belum dijalankan. Status 3-06a dan Phase 3 tidak berubah.
+
 ## npm cross-spawn/minimatch security remediation (2026-12-07)
 
 Status: **WIP — LOCAL ACCEPTANCE PASS; EXACT-HEAD CI AND OWNER REVIEW PENDING**. Branch `fix/npm-cross-spawn-minimatch-security` remains based on approved PR #101 merge `a829c120b61f6dea8182d322cbe2efd17e4eead5` (tree `e24f88086d921f6e3eaf1c8a33ff3fed8da4d93b`). Only protected `package-lock.json` changes two transitive entries: `cross-spawn` 7.1.0→7.1.2 and affected `minimatch` 11.0.9→11.0.10; unaffected nested 5.1.9 remains. Final npm/Composer lock SHA-256: `5d285bc3f95d43a7c298140986992cbe9c6c22036e06d8fc6c4a1489c47be6f9` / `6157762c3193755c5fd16f21b70d3fb1ad5b9f635c03e1692a7054d993cecca8`.
