@@ -2,54 +2,54 @@
 
 ## Carbon dependency remediation postmerge verification (2026-12-10)
 
-**Status: CARBON DEPENDENCY REMEDIATION POSTMERGE VERIFIED — FORMAL CLOSURE PENDING.** Lingkup hanya verifikasi [PR #107](https://github.com/dejul/senkom/pull/107) dan dokumentasi closure. Stage C tidak dilanjutkan atau direkonsiliasi. Bukti mentah, hasil perintah, dan snapshot integritas: `D:\BSD\Project\Web\www\senkom-recovery\composer-carbon-postmerge-20261210-124843` (selanjutnya *evidence*). Worktree verifikasi bersih `D:\BSD\Project\Web\carbon-pm-107-20261210`, detached pada merge SHA; worktree dokumentasi terpisah `D:\BSD\Project\Web\www\senkom-carbon-closure`.
+**Status: CARBON DEPENDENCY REMEDIATION POSTMERGE VERIFIED — FORMAL CLOSURE PENDING.** Lingkup hanya verifikasi [PR #107](https://github.com/dejul/senkom/pull/107) dan dokumentasi closure. Stage C tidak dilanjutkan atau direkonsiliasi. Bukti mentah, hasil perintah, dan snapshot integritas: `D:\BSD\Project\Web\www\senkom-recovery\composer-carbon-postmerge-20261210-124843` (selanjutnya _evidence_). Worktree verifikasi bersih `D:\BSD\Project\Web\carbon-pm-107-20261210`, detached pada merge SHA; worktree dokumentasi terpisah `D:\BSD\Project\Web\www\senkom-carbon-closure`.
 
 ### Persetujuan, merge, dan CI
 
-Owner GitHub `dejul` mencatat review berklasifikasi `COMMENTED` atas head tepat `8df6324bfbb444da1477d02499ad13ec62b8bd18` pada 2026-12-10 05:44:22 UTC, lalu [komentar ACCEPT](https://github.com/dejul/senkom/pull/107#issuecomment-7576431170) pada 05:44:27 UTC. Ini persetujuan eksplisit owner sebelum merge, **bukan** review GitHub `APPROVED`. Owner merge manual pada 05:44:32 UTC. PR berstatus MERGED, target `main`, merge commit `78176c939e2aec78a504d15dc544c61ea3b8f907`, parent `dfd199abe85e37c5114677612fbd602aec1710ad` dan head yang diterima. Tree head dan merge sama persis `6250695f0489796f02135731fbc35bf3d16797b5`; merge adalah `origin/main` saat verifikasi. Satu path berubah: `apps/api/composer.lock`; hanya versi `nesbot/carbon` 3.15.1 menjadi 3.15.2. `composer.json`, source, tes, CI, dan Stage C tidak masuk PR. Detail: `owner-approval-summary.json`, `pr107.json`, `pr107-reviews.json`, `pr107-comments.json`, `merge-integrity.json` dalam *evidence*.
+Owner GitHub `dejul` mencatat review berklasifikasi `COMMENTED` atas head tepat `8df6324bfbb444da1477d02499ad13ec62b8bd18` pada 2026-12-10 05:44:22 UTC, lalu [komentar ACCEPT](https://github.com/dejul/senkom/pull/107#issuecomment-7576431170) pada 05:44:27 UTC. Ini persetujuan eksplisit owner sebelum merge, **bukan** review GitHub `APPROVED`. Owner merge manual pada 05:44:32 UTC. PR berstatus MERGED, target `main`, merge commit `78176c939e2aec78a504d15dc544c61ea3b8f907`, parent `dfd199abe85e37c5114677612fbd602aec1710ad` dan head yang diterima. Tree head dan merge sama persis `6250695f0489796f02135731fbc35bf3d16797b5`; merge adalah `origin/main` saat verifikasi. Satu path berubah: `apps/api/composer.lock`; hanya versi `nesbot/carbon` 3.15.1 menjadi 3.15.2. `composer.json`, source, tes, CI, dan Stage C tidak masuk PR. Detail: `owner-approval-summary.json`, `pr107.json`, `pr107-reviews.json`, `pr107-comments.json`, `merge-integrity.json` dalam _evidence_.
 
 [CI push pada merge SHA](https://github.com/dejul/senkom/actions/runs/48481845949) ID `48481845949` berkesimpulan `success`: 16/16 langkah wajib lulus, 0 gagal, 0 skip; semua 30 langkah job sukses. Ini CI pada merge commit, bukan CI head PR. Bukti: `merge-ci.json` dan `merge-ci.log`.
 
 ### Dependency, keamanan, dan regresi
 
-Lockfile dan instalasi bersih sama-sama memuat Carbon 3.15.2; CVE-2026-141398 / GHSA-2v85-79j8-g549 serta CVE-2026-140253 / GHSA-5m4p-gmwq-gpww tidak muncul dalam audit. PHP 8.4.26, Composer 2.11.1, Node 24.22.2, npm 11.19.1, dan MySQL disposable 8.4.11 dipakai. Composer install locked, validate strict, platform check locked dan installed, serta dry-run consistency lulus tanpa perubahan tracked. Audit Composer lockfile dan installed, masing-masing penuh dan produksi: 0 advisory; audit npm penuh dan produksi: 0 vulnerability. Tidak ada ignore/suppression. Bukti: `composer-install.*`, `installed-carbon.json`, `composer-validate.*`, `composer-platform*`, `composer-lock-*.json`, `composer-installed-*.json`, `npm-audit-*.json` dalam *evidence*.
+Lockfile dan instalasi bersih sama-sama memuat Carbon 3.15.2; CVE-2026-141398 / GHSA-2v85-79j8-g549 serta CVE-2026-140253 / GHSA-5m4p-gmwq-gpww tidak muncul dalam audit. PHP 8.4.26, Composer 2.11.1, Node 24.22.2, npm 11.19.1, dan MySQL disposable 8.4.11 dipakai. Composer install locked, validate strict, platform check locked dan installed, serta dry-run consistency lulus tanpa perubahan tracked. Audit Composer lockfile dan installed, masing-masing penuh dan produksi: 0 advisory; audit npm penuh dan produksi: 0 vulnerability. Tidak ada ignore/suppression. Bukti: `composer-install.*`, `installed-carbon.json`, `composer-validate.*`, `composer-platform*`, `composer-lock-*.json`, `composer-installed-*.json`, `npm-audit-*.json` dalam _evidence_.
 
-Regresi lokal exact merge SHA lulus: PHPUnit 157 tes / 4.404 asersi / 0 skip; migrasi dan seed MySQL PASS; HTTP smoke 2/2; frontend dan desktop `npm test` 350/350; schema 33/33; policy 51/51; lint, typecheck, production build, PHP lint, dan Electron smoke PASS. MySQL disposable dihentikan dan data uji dibersihkan. Bukti: `v2-backend-phpunit.*`, `v2-mysql-migrate.*`, `v2-mysql-demo-seed.*`, `v2-http-smoke.*`, `npm-test.*`, `schema-test.*`, `policy.*`, `lint.*`, `typecheck.*`, `build.*`, `php-lint.*`, `electron-smoke.*` dalam *evidence*.
+Regresi lokal exact merge SHA lulus: PHPUnit 157 tes / 4.404 asersi / 0 skip; migrasi dan seed MySQL PASS; HTTP smoke 2/2; frontend dan desktop `npm test` 350/350; schema 33/33; policy 51/51; lint, typecheck, production build, PHP lint, dan Electron smoke PASS. MySQL disposable dihentikan dan data uji dibersihkan. Bukti: `v2-backend-phpunit.*`, `v2-mysql-migrate.*`, `v2-mysql-demo-seed.*`, `v2-http-smoke.*`, `npm-test.*`, `schema-test.*`, `policy.*`, `lint.*`, `typecheck.*`, `build.*`, `php-lint.*`, `electron-smoke.*` dalam _evidence_.
 
 ### Matriks wajib pascamerge
 
-| Gate | Status | Bukti ringkas |
-| --- | --- | --- |
-| CR-PM01 Governance dan preflight | PASS | Instruksi repo, batas scope, runtime, konektivitas diperiksa; `closure-scope.md`, `connectivity.json`. |
-| CR-PM02 Konfirmasi owner | PASS | `dejul` ACCEPT pada head tepat; `owner-approval-summary.json`. |
-| CR-PM03 Kronologi persetujuan | PASS | Review 05:44:22, ACCEPT 05:44:27, merge 05:44:32 UTC; klasifikasi `COMMENTED`. |
-| CR-PM04 Integritas head | PASS | Final PR head sama dengan head yang diterima `8df6324`. |
-| CR-PM05 Merge manual | PASS | PR MERGED ke `main` oleh `dejul`; dua parent commit. |
-| CR-PM06 Ancestry merge | PASS | Merge `78176c9` reachable dan sama dengan `origin/main` saat cek. |
-| CR-PM07 Integritas tree | PASS | Tree head dan merge identik `6250695`. |
-| CR-PM08 Protected path | PASS | Hanya `apps/api/composer.lock`; hanya Carbon 3.15.1 ke 3.15.2. |
-| CR-PM09 CI pascamerge | PASS | Run `48481845949` sukses, 16/16 wajib, 0 skip. |
-| CR-PM10 Isolasi worktree | PASS | Detached bersih pada merge SHA tepat. |
-| CR-PM11 Composer install | PASS | Clean locked install, tracked lockfile tetap. |
-| CR-PM12 Versi Carbon | PASS | Lockfile dan installed sama-sama 3.15.2. |
-| CR-PM13 Validasi/platform | PASS | Strict validate, locked/installed platform, dry-run consistency. |
-| CR-PM14 Audit Composer penuh | PASS | Lockfile dan installed: masing-masing 0 advisory. |
-| CR-PM15 Audit Composer produksi | PASS | Lockfile dan installed: masing-masing 0 advisory. |
-| CR-PM16 Audit npm | PASS | Penuh dan produksi: 0 vulnerability. |
-| CR-PM17 Regresi backend | PASS | PHPUnit 157/4.404/0 skip; migrasi, seed, schema 33/33, policy 51/51, HTTP 2/2. |
-| CR-PM18 Frontend/Electron | PASS | `npm test` 350/350; Electron smoke PASS. |
-| CR-PM19 Lint/typecheck/build | PASS | Semua lulus, termasuk PHP lint. |
-| CR-PM20 Preservasi Stage C | PASS | Hash 13/13, staged/untracked 0/0, artefak 7/7, patch SHA-256 cocok. |
-| CR-PM21 Integritas perubahan pengguna | PASS | Empat file WIP Phase 3 tetap cocok; worktree pengguna tidak diedit. |
-| CR-PM22 Current main | PASS | `origin/main` masih merge SHA saat verifikasi; Carbon 3.15.2 efektif. |
-| CR-PM23 Kelengkapan bukti | PASS | Metadata, log CI, audit, regresi, dan snapshot integritas tersimpan di *evidence*. |
-| CR-PM24 Kelayakan closure | PASS | Gate teknis lulus; mekanisme PR dokumentasi ditetapkan. Status formal masih PENDING. |
+| Gate                                  | Status | Bukti ringkas                                                                                          |
+| ------------------------------------- | ------ | ------------------------------------------------------------------------------------------------------ |
+| CR-PM01 Governance dan preflight      | PASS   | Instruksi repo, batas scope, runtime, konektivitas diperiksa; `closure-scope.md`, `connectivity.json`. |
+| CR-PM02 Konfirmasi owner              | PASS   | `dejul` ACCEPT pada head tepat; `owner-approval-summary.json`.                                         |
+| CR-PM03 Kronologi persetujuan         | PASS   | Review 05:44:22, ACCEPT 05:44:27, merge 05:44:32 UTC; klasifikasi `COMMENTED`.                         |
+| CR-PM04 Integritas head               | PASS   | Final PR head sama dengan head yang diterima `8df6324`.                                                |
+| CR-PM05 Merge manual                  | PASS   | PR MERGED ke `main` oleh `dejul`; dua parent commit.                                                   |
+| CR-PM06 Ancestry merge                | PASS   | Merge `78176c9` reachable dan sama dengan `origin/main` saat cek.                                      |
+| CR-PM07 Integritas tree               | PASS   | Tree head dan merge identik `6250695`.                                                                 |
+| CR-PM08 Protected path                | PASS   | Hanya `apps/api/composer.lock`; hanya Carbon 3.15.1 ke 3.15.2.                                         |
+| CR-PM09 CI pascamerge                 | PASS   | Run `48481845949` sukses, 16/16 wajib, 0 skip.                                                         |
+| CR-PM10 Isolasi worktree              | PASS   | Detached bersih pada merge SHA tepat.                                                                  |
+| CR-PM11 Composer install              | PASS   | Clean locked install, tracked lockfile tetap.                                                          |
+| CR-PM12 Versi Carbon                  | PASS   | Lockfile dan installed sama-sama 3.15.2.                                                               |
+| CR-PM13 Validasi/platform             | PASS   | Strict validate, locked/installed platform, dry-run consistency.                                       |
+| CR-PM14 Audit Composer penuh          | PASS   | Lockfile dan installed: masing-masing 0 advisory.                                                      |
+| CR-PM15 Audit Composer produksi       | PASS   | Lockfile dan installed: masing-masing 0 advisory.                                                      |
+| CR-PM16 Audit npm                     | PASS   | Penuh dan produksi: 0 vulnerability.                                                                   |
+| CR-PM17 Regresi backend               | PASS   | PHPUnit 157/4.404/0 skip; migrasi, seed, schema 33/33, policy 51/51, HTTP 2/2.                         |
+| CR-PM18 Frontend/Electron             | PASS   | `npm test` 350/350; Electron smoke PASS.                                                               |
+| CR-PM19 Lint/typecheck/build          | PASS   | Semua lulus, termasuk PHP lint.                                                                        |
+| CR-PM20 Preservasi Stage C            | PASS   | Hash 13/13, staged/untracked 0/0, artefak 7/7, patch SHA-256 cocok.                                    |
+| CR-PM21 Integritas perubahan pengguna | PASS   | Empat file WIP Phase 3 tetap cocok; worktree pengguna tidak diedit.                                    |
+| CR-PM22 Current main                  | PASS   | `origin/main` masih merge SHA saat verifikasi; Carbon 3.15.2 efektif.                                  |
+| CR-PM23 Kelengkapan bukti             | PASS   | Metadata, log CI, audit, regresi, dan snapshot integritas tersimpan di _evidence_.                     |
+| CR-PM24 Kelayakan closure             | PASS   | Gate teknis lulus; mekanisme PR dokumentasi ditetapkan. Status formal masih PENDING.                   |
 
 ### Preservasi dan batas closure
 
-Stage C asli `feature/electron-dedicated-display-stage-c` pada `dfd199abe85e37c5114677612fbd602aec1710ad`: 13 file tracked dimodifikasi, staged 0, untracked 0; semua 13 hash cocok manifest. Tujuh artefak lama cocok; SHA-256 patch `687EDE7D4988268A3482D70DAD2D32FA49AF2CD6980FFA0913C2D17A2A8E39A2` cocok. Empat file WIP pada worktree utama cocok snapshot. Bukti: `stage-c-initial-integrity.json`, `primary-initial-integrity.json`, manifest sebelumnya, dan pemeriksaan akhir dalam *evidence*. Tidak ada baseline reconciliation, implementasi Stage C, atau uji fisik multi-monitor baru dalam batch ini.
+Stage C asli `feature/electron-dedicated-display-stage-c` pada `dfd199abe85e37c5114677612fbd602aec1710ad`: 13 file tracked dimodifikasi, staged 0, untracked 0; semua 13 hash cocok manifest. Tujuh artefak lama cocok; SHA-256 patch `687EDE7D4988268A3482D70DAD2D32FA49AF2CD6980FFA0913C2D17A2A8E39A2` cocok. Empat file WIP pada worktree utama cocok snapshot. Bukti: `stage-c-initial-integrity.json`, `primary-initial-integrity.json`, manifest sebelumnya, dan pemeriksaan akhir dalam _evidence_. Tidak ada baseline reconciliation, implementasi Stage C, atau uji fisik multi-monitor baru dalam batch ini.
 
-Preseden closure keamanan npm [PR #103](https://github.com/dejul/senkom/pull/103) memerlukan PR dokumentasi terpisah. Allowlist Carbon: `docs/phase-3-checkpoint.md` dan `docs/phase-3-verification.md`. Branch `docs/composer-carbon-remediation-closure` bermula dari `origin/main` merge SHA. CI pada head dokumentasi, review owner, merge manual, dan CI pada merge SHA dokumentasi **NOT RUN/PENDING** sampai PR dibuat dan diproses. Karena itu status formal belum CLOSED. Stage C: **IMPLEMENTATION BLOCKED — DEPENDENCY REMEDIATION PENDING FORMAL CLOSURE**. 3-06a tetap pada status sebelumnya; Phase 3 WIP. Bukti prosedur: `closure-scope.md` dalam *evidence*.
+Preseden closure keamanan npm [PR #103](https://github.com/dejul/senkom/pull/103) memerlukan PR dokumentasi terpisah. Allowlist Carbon: `docs/phase-3-checkpoint.md` dan `docs/phase-3-verification.md`. Branch `docs/composer-carbon-remediation-closure` bermula dari `origin/main` merge SHA. CI pada head dokumentasi final harus lulus sebelum review owner dan merge manual; CI pada merge SHA dokumentasi baru dapat dijalankan sesudah merge. Run CI PR awal `48512007375` gagal pada Prettier; pemformatan diperbaiki pada head berikutnya. Karena itu status formal belum CLOSED. Stage C: **IMPLEMENTATION BLOCKED — DEPENDENCY REMEDIATION PENDING FORMAL CLOSURE**. 3-06a tetap pada status sebelumnya; Phase 3 WIP. Bukti prosedur: `closure-scope.md` dalam _evidence_.
 
 ## Verified Fix: npm-cross-spawn-minimatch-security
 
