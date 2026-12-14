@@ -51,6 +51,35 @@ Stage C asli `feature/electron-dedicated-display-stage-c` pada `dfd199abe85e37c5
 
 Preseden closure keamanan npm [PR #103](https://github.com/dejul/senkom/pull/103) memerlukan PR dokumentasi terpisah. Allowlist Carbon: `docs/phase-3-checkpoint.md` dan `docs/phase-3-verification.md`. Branch `docs/composer-carbon-remediation-closure` bermula dari `origin/main` merge SHA. CI pada head dokumentasi final harus lulus sebelum review owner dan merge manual; CI pada merge SHA dokumentasi baru dapat dijalankan sesudah merge. Run CI PR awal `48512007375` gagal pada Prettier; pemformatan diperbaiki pada head berikutnya. Karena itu status formal belum CLOSED. Stage C: **IMPLEMENTATION BLOCKED — DEPENDENCY REMEDIATION PENDING FORMAL CLOSURE**. 3-06a tetap pada status sebelumnya; Phase 3 WIP. Bukti prosedur: `closure-scope.md` dalam _evidence_.
 
+### Verifikasi premerge Carbon CR-01–CR-20 (historis, 2026-12-10)
+
+Matriks ini merekam **hasil lokal premerge yang sudah dijalankan**, bukan tes atau audit baru pada batch koreksi. Sumber: `D:\BSD\Project\Web\www\senkom-recovery\composer-carbon-remediation-20261210-104729\premerge-report.md` dan file mentah dalam direktori yang sama. Setiap baris hasil asli PASS; **20/20 PASS**. CR-20 berarti kesiapan lokal saat itu; commit, PR, CI exact-head, dan review owner belum terjadi saat gate ini dicatat. Tahap lanjutan PR #107 dan CR-PM01–CR-PM24 dibuktikan terpisah pada bagian di atas.
+
+| Gate                            | Hasil | Bukti premerge asli                                                                                                                            |
+| ------------------------------- | ----- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| CR-01 Governance/preflight      | PASS  | `premerge-report.md`, `connectivity-packagist.headers`, `stage-c-manifest.json`.                                                               |
+| CR-02 Preservasi Stage C        | PASS  | `stage-c-manifest.json`, `stage-c-unstaged-raw.patch`, rekonstruksi 13 file, tujuh hash artefak.                                               |
+| CR-03 Isolasi baseline          | PASS  | `worktree-inventory.json`, baseline `dfd199a`, worktree fix terpisah.                                                                          |
+| CR-04 Verifikasi advisory       | PASS  | `ghsa-141398.json`, `ghsa-140253.json`, `packagist-carbon-advisories.json`.                                                                    |
+| CR-05 Versi perbaikan           | PASS  | `carbon-release-3.15.2.json`, dua metadata advisory, audit akhir nihil temuan.                                                                 |
+| CR-06 Kompatibilitas dependency | PASS  | Laravel/PHP/Carbon constraints; `composer-platform-clean.stdout`, instalasi bersih.                                                            |
+| CR-07 Diff lockfile             | PASS  | `final-lockfile.diff`: hanya Carbon 3.15.1 ke 3.15.2.                                                                                          |
+| CR-08 Protected paths           | PASS  | `final-lockfile.diff`, satu path `apps/api/composer.lock`.                                                                                     |
+| CR-09 Validasi Composer         | PASS  | `composer-validate.stdout`, strict validate exit 0.                                                                                            |
+| CR-10 Instalasi bersih          | PASS  | `short-path-clean-install.stdout`, Composer 2.11.1 locked install exit 0.                                                                      |
+| CR-11 Platform requirements     | PASS  | `composer-platform-clean.stdout`, PHP 8.4.26, exit 0.                                                                                          |
+| CR-12 Audit Composer penuh      | PASS  | `updated-composer-audit-full.json`, `installed-composer-audit-full.json`: 0 advisory.                                                          |
+| CR-13 Audit Composer produksi   | PASS  | `updated-composer-audit-production.json`, `installed-composer-audit-production.json`: 0 advisory.                                              |
+| CR-14 Regresi backend           | PASS  | `v2-backend-phpunit.stdout`: 157 tes/4.404 asersi/0 skip; `v2-mysql-migrate.stdout`, `v2-mysql-demo-seed.stdout`.                              |
+| CR-15 Regresi frontend/desktop  | PASS  | `npm-test.stdout`: 350/350; `schema-tests.stdout`: 33/33; `v2-http-smoke.stdout`: 2/2; `desktop-smoke.stdout`.                                 |
+| CR-16 Typecheck/build           | PASS  | `npm-lint.stdout`, `npm-typecheck.stdout`, `npm-build.stdout`, `contracts-check.stdout`, `php-lint.stdout`, `policy-self-check.stdout`: 51/51. |
+| CR-17 Audit npm                 | PASS  | `npm-audit-full.json`, `npm-audit-production.json`: 0 vulnerability.                                                                           |
+| CR-18 Integritas repository     | PASS  | `final-lockfile.diff`, `git-final-status.txt`, `premerge-report.md`; tanpa path lain/rahasia.                                                  |
+| CR-19 Hash akhir Stage C        | PASS  | `stage-c-final-hashes.json`: 13/13; staged/untracked 0/0.                                                                                      |
+| CR-20 Kesiapan lokal premerge   | PASS  | `premerge-report.md`: gate lokal lulus; CI/review saat itu masih pending.                                                                      |
+
+Paragraf status awal adalah catatan saat PR #108 disiapkan. [PR #108](https://github.com/dejul/senkom/pull/108) kemudian diterima owner melalui review `COMMENTED` dengan ACCEPT pada head `507dea81315499b7a59eff6e4cb2bb6b5c3688c6`, merge manual `5fc0da3c36ebb872700e6fdc9650e62366abc776`, dan [CI merge-SHA](https://github.com/dejul/senkom/actions/runs/48516218273) lulus 16/16 wajib tanpa skip. Verifikasi final sebelumnya mencatat CR-FC11 FAIL, CR-FC13–CR-FC16 NOT RUN, dan CR-FC18 BLOCKED; hasil historis itu tidak diubah oleh koreksi kandidat ini. Koreksi masih memerlukan review owner, merge manual, CI merge-SHA, dan audit dokumen merge sendiri sebelum Carbon dapat dinyatakan CLOSED. Stage C belum direkonsiliasi, diuji ulang pada baseline baru, atau dilanjutkan.
+
 ## Verified Fix: npm-cross-spawn-minimatch-security
 
 Status: **VERIFIED** — local security-fix acceptance on 2026-12-07 only. Exact-head PR CI, owner review of the complete protected-path diff, manual merge, exact-merge CI, postmerge verification, and formal security-baseline closure remain pending. Stage A remains **BLOCKED**; Phase 3 remains **WIP**.

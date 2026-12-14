@@ -6,6 +6,25 @@ Status: **CARBON DEPENDENCY REMEDIATION POSTMERGE VERIFIED — FORMAL CLOSURE PE
 
 Branch dokumentasi `docs/composer-carbon-remediation-closure` mengubah dua dokumen Phase 3 saja. Closure formal menunggu CI exact-head branch dokumentasi, review owner, merge manual, lalu CI exact-merge-SHA. Stage C tetap **IMPLEMENTATION BLOCKED — DEPENDENCY REMEDIATION PENDING FORMAL CLOSURE**; WIP 13 file terjaga, baseline reconciliation dan implementasi Stage C belum dijalankan. Status 3-06a dan Phase 3 tidak berubah.
 
+### Koreksi catatan verifikasi premerge Carbon (2026-12-14)
+
+Hasil berikut **historis**, dijalankan sebelum implementasi [PR #107](https://github.com/dejul/senkom/pull/107) dan diverifikasi ulang terhadap `premerge-report.md` serta bukti mentah di `D:\BSD\Project\Web\www\senkom-recovery\composer-carbon-remediation-20261210-104729`. **CR-01–CR-20: 20/20 PASS untuk kesiapan lokal premerge**; CR-20 belum mengklaim CI atau review yang saat itu masih menunggu. [Rincian per gate dan bukti](phase-3-verification.md#verifikasi-premerge-carbon-cr-01cr-20-historis-2026-12-10).
+
+| Gate                            | Hasil | Gate                           | Hasil |
+| ------------------------------- | ----- | ------------------------------ | ----- |
+| CR-01 Governance/preflight      | PASS  | CR-11 Platform requirements    | PASS  |
+| CR-02 Preservasi Stage C        | PASS  | CR-12 Audit Composer penuh     | PASS  |
+| CR-03 Isolasi baseline          | PASS  | CR-13 Audit Composer produksi  | PASS  |
+| CR-04 Verifikasi advisory       | PASS  | CR-14 Regresi backend          | PASS  |
+| CR-05 Versi perbaikan           | PASS  | CR-15 Regresi frontend/desktop | PASS  |
+| CR-06 Kompatibilitas dependency | PASS  | CR-16 Typecheck/build          | PASS  |
+| CR-07 Diff lockfile             | PASS  | CR-17 Audit npm                | PASS  |
+| CR-08 Protected paths           | PASS  | CR-18 Integritas repository    | PASS  |
+| CR-09 Validasi Composer         | PASS  | CR-19 Hash akhir Stage C       | PASS  |
+| CR-10 Instalasi bersih          | PASS  | CR-20 Kesiapan lokal premerge  | PASS  |
+
+Status paragraf awal mencatat keadaan saat PR #108 disiapkan. Sesudahnya [PR #108](https://github.com/dejul/senkom/pull/108) diterima owner pada head `507dea81315499b7a59eff6e4cb2bb6b5c3688c6`, merge manual `5fc0da3c36ebb872700e6fdc9650e62366abc776`, dan [CI merge-SHA](https://github.com/dejul/senkom/actions/runs/48516218273) lulus 16/16 wajib tanpa skip. Verifikasi final sebelumnya mencatat CR-FC11 FAIL dan CR-FC18 BLOCKED karena matriks CR-01–CR-20 belum ada; hasil historis itu tetap berlaku. Closure formal menunggu review, merge manual, CI merge-SHA, dan audit dokumen merge pada PR koreksi ini; Stage C tetap terblokir.
+
 ## npm cross-spawn/minimatch security remediation (2026-12-07)
 
 Status: **WIP — LOCAL ACCEPTANCE PASS; EXACT-HEAD CI AND OWNER REVIEW PENDING**. Branch `fix/npm-cross-spawn-minimatch-security` remains based on approved PR #101 merge `a829c120b61f6dea8182d322cbe2efd17e4eead5` (tree `e24f88086d921f6e3eaf1c8a33ff3fed8da4d93b`). Only protected `package-lock.json` changes two transitive entries: `cross-spawn` 7.1.0→7.1.2 and affected `minimatch` 11.0.9→11.0.10; unaffected nested 5.1.9 remains. Final npm/Composer lock SHA-256: `5d285bc3f95d43a7c298140986992cbe9c6c22036e06d8fc6c4a1489c47be6f9` / `6157762c3193755c5fd16f21b70d3fb1ad5b9f635c03e1692a7054d993cecca8`.
