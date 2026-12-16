@@ -142,8 +142,297 @@ if (process.env.SENKOM_SMOKE_SCENARIO === 'published-refresh') {
     return response;
   };
 }
+if (process.env.SENKOM_SMOKE_SCENARIO === 'stage-c-active-hardware') {
+  const nativeFetch = global.fetch;
+  global.fetch = async (input, options) => {
+    const requested = String(input);
+    if (!requested.startsWith('https://viewer.example.test/'))
+      return nativeFetch(input, options);
+    const url = new globalThis.URL(requested);
+    const response = await nativeFetch(
+      `http://127.0.0.1:8000${url.pathname}${url.search}`,
+      options,
+    );
+    Object.defineProperty(response, 'url', { value: requested });
+    return response;
+  };
+}
+async function stageCActiveHardware(window) {
+  const delay = (ms) => new Promise((done) => setTimeout(done, ms));
+  const observe = async (check, label, timeout = 15000) => {
+    const deadline = Date.now() + timeout;
+    while (Date.now() < deadline) {
+      const value = await check();
+      if (value) return value;
+      await delay(100);
+    }
+    throw new Error(`${label} timed out`);
+  };
+  const renderer = (source) => window.webContents.executeJavaScript(source);
+  const openRole = async (label, title) => {
+    displayMenu.items.find((item) => item.label === label).click();
+    return observe(
+      () =>
+        BrowserWindow.getAllWindows().find(
+          (item) =>
+            item.getTitle().includes(title) &&
+            !item.webContents.isLoading() &&
+            item.webContents.getURL(),
+        ),
+      title,
+    );
+  };
+  const pin = JSON.stringify(process.env.SENKOM_SMOKE_PIN);
+  const currentVideo = () =>
+    renderer(`(() => {
+    const video = document.querySelector('.camera-player video');
+    return video ? { frames: video.getVideoPlaybackQuality().totalVideoFrames,
+      width: video.videoWidth, playerCount: document.querySelectorAll('.camera-player').length,
+      page: document.querySelector('.carousel-controls span')?.textContent.trim(),
+      focused: !!document.querySelector('.camera-button-focused') } : null;
+  })()`);
+  const frames = async () =>
+    observe(
+      async () => {
+        const first = await currentVideo();
+        if (!first?.width || first.frames < 2) return null;
+        await delay(600);
+        const second = await currentVideo();
+        return second?.frames > first.frames ? { first, second } : null;
+      },
+      'advancing CCTV',
+      35000,
+    );
+  let whepPosts = 0;
+  let whepDeletes = 0;
+  window.webContents.session.webRequest.onCompleted(
+    { urls: ['http://127.0.0.1:8889/*'] },
+    (details) => {
+      if (details.method === 'POST') whepPosts++;
+      if (details.method === 'DELETE' && details.statusCode < 400)
+        whepDeletes++;
+    },
+  );
+  await observe(() => window.isVisible(), 'Direct Viewer visibility');
+  assert.equal(
+    (await renderer('window.senkomViewer.status()')).eligibility.eligible,
+    true,
+  );
+  const settings = await openRole('Display Settings', 'Display Settings');
+  assert.equal(
+    await settings.webContents.executeJavaScript(
+      `window.senkomSettings.unlock(${pin})`,
+    ),
+    true,
+  );
+  const nativeDialog = dialog.showMessageBox;
+  dialog.showMessageBox = async (_owner, options) => {
+    assert.equal(options.defaultId, 0);
+    assert.equal(options.cancelId, 0);
+    return { response: 1, checkboxChecked: false };
+  };
+  try {
+    const saveDedicated = async () => {
+      const state = await settings.webContents.executeJavaScript(
+        'window.senkomSettings.read()',
+      );
+      const selected = state.displays.find((item) => !item.primary);
+      assert.ok(selected);
+      const config = {
+        version: 1,
+        mode: 'dedicated',
+        selectedByOperator: true,
+        target: {
+          lastSessionId: selected.id,
+          label: selected.label,
+          bounds: selected.bounds,
+          scaleFactor: selected.scaleFactor,
+          rotation: selected.rotation,
+        },
+      };
+      await settings.webContents.executeJavaScript(
+        `window.senkomSettings.save(${JSON.stringify({
+          expectedRevision: state.revision,
+          config,
+          displayRevision: state.displayRevision,
+          selectedDisplayId: selected.id,
+        })})`,
+      );
+      return selected.id;
+    };
+    const applyDedicated = async (selectedId) => {
+      const state = await settings.webContents.executeJavaScript(
+        'window.senkomSettings.read()',
+      );
+      const result = await settings.webContents.executeJavaScript(
+        `window.senkomSettings.apply(${JSON.stringify({
+          expectedRevision: state.revision,
+          displayRevision: state.displayRevision,
+          selectedDisplayId: selectedId,
+        })})`,
+      );
+      assert.equal(result.activeMode, 'dedicated');
+      assert.equal(window.isFullScreen(), true);
+      assert.equal(
+        screen.getDisplayMatching(window.getBounds()).id,
+        selectedId,
+      );
+      assert.equal(
+        (await renderer('window.senkomViewer.status()')).eligibility.eligible,
+        true,
+      );
+    };
+    await applyDedicated(await saveDedicated());
+    await renderer(`(async () => {
+      const refresh = [...document.querySelectorAll('button')].find(item => item.textContent === 'Perbarui peta');
+      refresh?.click();
+      const pause = document.querySelector('.carousel-controls button[aria-pressed="false"]');
+      pause?.click();
+      for (let attempt = 0; attempt < 100 && !document.querySelector('[data-site-id]'); attempt++)
+        await new Promise(resolve => setTimeout(resolve, 50));
+      document.querySelector('[data-site-id]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    })()`);
+    const initial = await frames();
+    assert.equal(initial.second.playerCount, 1);
+    assert.ok(whepPosts > 0);
+    const recovery = await openRole('Display Recovery', 'Display Recovery');
+    assert.equal(
+      await recovery.webContents.executeJavaScript(
+        `window.senkomRecovery.unlock(${pin})`,
+      ),
+      true,
+    );
+    const beforeRestore = await recovery.webContents.executeJavaScript(
+      'window.senkomRecovery.status()',
+    );
+    const bounds = window.getBounds();
+    const generation = (await renderer('window.senkomViewer.status()'))
+      .eligibility.generation;
+    const postsBeforeRestore = whepPosts;
+    const continuous = renderer(`new Promise(resolve => {
+      const video = document.querySelector('.camera-player video');
+      const before = video.getVideoPlaybackQuality().totalVideoFrames;
+      const page = document.querySelector('.carousel-controls span')?.textContent.trim();
+      const selected = !!document.querySelector('[data-testid="details"]');
+      setTimeout(() => resolve({ same: document.querySelector('.camera-player video') === video,
+        before, after: video.getVideoPlaybackQuality().totalVideoFrames,
+        page, nextPage: document.querySelector('.carousel-controls span')?.textContent.trim(),
+        selected, nextSelected: !!document.querySelector('[data-testid="details"]') }), 1800);
+    })`);
+    await recovery.webContents.executeJavaScript(
+      `window.senkomRecovery.restoreDirect(${JSON.stringify({
+        expectedRevision: beforeRestore.revision,
+      })})`,
+    );
+    const stable = await continuous;
+    assert.ok(
+      stable.same && stable.after > stable.before,
+      JSON.stringify(stable),
+    );
+    assert.equal(stable.selected, true);
+    assert.equal(stable.page, stable.nextPage);
+    assert.equal(stable.selected, stable.nextSelected);
+    assert.equal(window.isFullScreen(), true);
+    assert.deepEqual(window.getBounds(), bounds);
+    assert.equal(
+      (await renderer('window.senkomViewer.status()')).eligibility.generation,
+      generation,
+    );
+    assert.equal(whepPosts, postsBeforeRestore);
+    const direct = await settings.webContents.executeJavaScript(
+      'window.senkomSettings.read()',
+    );
+    assert.equal(direct.desired.mode, 'direct');
+    assert.equal(direct.activeMode, 'dedicated');
+    const directResult = await settings.webContents.executeJavaScript(
+      `window.senkomSettings.apply(${JSON.stringify({
+        expectedRevision: direct.revision,
+      })})`,
+    );
+    assert.equal(directResult.activeMode, 'direct');
+    assert.equal(window.isFullScreen(), false);
+    await observe(() => whepDeletes > 0, 'Apply Direct WHEP cleanup');
+    await applyDedicated(await saveDedicated());
+    await frames();
+    await renderer(`document.querySelector('[aria-label^="Fokus "]')?.click()`);
+    assert.equal((await currentVideo()).focused, true);
+    const pageBeforeLoss = (await currentVideo()).page;
+    const postsBeforeLoss = whepPosts;
+    const deletesBeforeLoss = whepDeletes;
+    console.log('STAGE_C_ACTIVE_READY_DISCONNECT');
+    const targetId = screen
+      .getAllDisplays()
+      .find((item) => item.id !== screen.getPrimaryDisplay().id).id;
+    await observe(
+      () => !screen.getAllDisplays().some((item) => item.id === targetId),
+      'physical target removal',
+      120000,
+    );
+    await observe(
+      () => !window.isVisible() && !window.isFullScreen(),
+      'safe suspension',
+    );
+    const lost = await renderer(`(async () => ({
+      status: await window.senkomViewer.status(),
+      players: document.querySelectorAll('.camera-player').length,
+      focused: !!document.querySelector('.camera-button-focused'),
+      page: document.querySelector('.carousel-controls span')?.textContent.trim(),
+    }))()`);
+    assert.equal(lost.status.eligibility.eligible, false);
+    assert.equal(lost.players, 0);
+    assert.equal(lost.focused, false);
+    assert.equal(lost.page, pageBeforeLoss);
+    await assert.rejects(
+      renderer(
+        `window.senkomViewer.issuePlayback('main', 'demo-camera-01', crypto.randomUUID())`,
+      ),
+      /Playback unavailable/,
+    );
+    await observe(
+      () => whepDeletes > deletesBeforeLoss,
+      'target loss WHEP cleanup',
+    );
+    assert.ok(
+      (await openRole('Display Recovery', 'Display Recovery')).isVisible(),
+    );
+    console.log('STAGE_C_ACTIVE_READY_RECONNECT');
+    await observe(
+      () => screen.getAllDisplays().length >= 2,
+      'physical reconnect',
+      120000,
+    );
+    assert.equal(
+      (await renderer('window.senkomViewer.status()')).eligibility.eligible,
+      false,
+    );
+    assert.equal(window.isVisible(), false);
+    assert.equal(whepPosts, postsBeforeLoss);
+    await settings.webContents.executeJavaScript(
+      `window.senkomSettings.unlock(${pin})`,
+    );
+    await delay(1500);
+    await applyDedicated(await saveDedicated());
+    const restored = await frames();
+    assert.equal(restored.second.playerCount, 1);
+    assert.ok(whepPosts > postsBeforeLoss);
+    console.log(
+      `PASS Stage C active hardware: restore-direct ${stable.before}-${stable.after} frames same player; loss/reconnect cleanup and fresh playback ${restored.first.frames}-${restored.second.frames}.`,
+    );
+  } finally {
+    dialog.showMessageBox = nativeDialog;
+  }
+}
 app.once('browser-window-created', (_event, window) => {
-  if (process.env.SENKOM_SMOKE_SCENARIO !== 'window-visibility')
+  if (
+    ![
+      'window-visibility',
+      'stage-c-hardware',
+      'stage-c-disconnect',
+      'stage-c-reapply',
+      'stage-c-active-hardware',
+      'stage-c-fullscreen-probe',
+    ].includes(process.env.SENKOM_SMOKE_SCENARIO)
+  )
     window.show = () => undefined;
   window.webContents.setBackgroundThrottling(false);
   const errors = [];
@@ -154,6 +443,11 @@ app.once('browser-window-created', (_event, window) => {
       assert.equal(preferences.contextIsolation, true);
       assert.equal(preferences.nodeIntegration, false);
       assert.equal(preferences.sandbox, true);
+      if (process.env.SENKOM_SMOKE_SCENARIO === 'stage-c-active-hardware') {
+        await stageCActiveHardware(window);
+        app.exit(0);
+        return;
+      }
       const result = await window.webContents.executeJavaScript(`(async () => {
         const info = await window.senkom.getInfo();
         for (let attempt = 0; attempt < 100; attempt++) {
@@ -453,6 +747,450 @@ app.once('browser-window-created', (_event, window) => {
         app.exit(0);
         return;
       }
+      if (process.env.SENKOM_SMOKE_SCENARIO === 'stage-c-fullscreen-probe') {
+        const target = screen
+          .getAllDisplays()
+          .find((item) => item.id !== screen.getPrimaryDisplay().id);
+        assert.ok(target);
+        const results = [];
+        for (const [name, options] of [
+          ['default', {}],
+          ['frameless', { frame: false }],
+          [
+            'frameless-locked',
+            { frame: false, resizable: false, movable: false },
+          ],
+          ['no-thick-frame', { frame: false, thickFrame: false }],
+          [
+            'locked',
+            {
+              frame: false,
+              thickFrame: false,
+              resizable: false,
+              movable: false,
+            },
+          ],
+        ]) {
+          const probe = new BrowserWindow({
+            ...target.bounds,
+            ...options,
+            show: false,
+          });
+          probe.show();
+          probe.setFullScreen(true);
+          await new Promise((done) => setTimeout(done, 500));
+          results.push({
+            name,
+            fullscreen: probe.isFullScreen(),
+            visible: probe.isVisible(),
+            bounds: probe.getBounds(),
+          });
+          probe.destroy();
+        }
+        console.log(JSON.stringify(results));
+        app.exit(0);
+        return;
+      }
+      if (process.env.SENKOM_SMOKE_SCENARIO === 'stage-c-reapply') {
+        assert.equal(
+          window.isVisible(),
+          false,
+          'Persisted Dedicated activated at restart',
+        );
+        assert.equal(
+          (
+            await window.webContents.executeJavaScript(
+              'window.senkomViewer.status()',
+            )
+          ).eligibility.eligible,
+          false,
+        );
+        assert.ok(displayMenu);
+        const recovery = BrowserWindow.getAllWindows().find((item) =>
+          item.getTitle().includes('Display Recovery'),
+        );
+        assert.ok(
+          recovery && !recovery.isDestroyed(),
+          'Recovery unavailable on restart',
+        );
+        displayMenu.items
+          .find((item) => item.label === 'Display Settings')
+          .click();
+        let settings;
+        for (let attempt = 0; attempt < 100; attempt++) {
+          settings = BrowserWindow.getAllWindows().find((item) =>
+            item.getTitle().includes('Display Settings'),
+          );
+          if (
+            settings &&
+            !settings.webContents.isLoading() &&
+            settings.webContents.getURL()
+          )
+            break;
+          await new Promise((done) => setTimeout(done, 50));
+        }
+        assert.ok(settings);
+        assert.equal(
+          await settings.webContents.executeJavaScript(
+            `window.senkomSettings.unlock(${JSON.stringify(process.env.SENKOM_SMOKE_PIN)})`,
+          ),
+          true,
+        );
+        const fresh = await settings.webContents.executeJavaScript(
+          'window.senkomSettings.read()',
+        );
+        assert.equal(fresh.desired.mode, 'dedicated');
+        assert.equal(fresh.activeMode, 'suspended');
+        const target = fresh.displays.find((item) => !item.primary);
+        assert.ok(target, 'Reconnected physical target absent');
+        const desired = {
+          version: 1,
+          mode: 'dedicated',
+          selectedByOperator: true,
+          target: {
+            lastSessionId: target.id,
+            label: target.label,
+            bounds: target.bounds,
+            scaleFactor: target.scaleFactor,
+            rotation: target.rotation,
+          },
+        };
+        await settings.webContents.executeJavaScript(
+          `window.senkomSettings.save(${JSON.stringify({
+            expectedRevision: fresh.revision,
+            config: desired,
+            displayRevision: fresh.displayRevision,
+            selectedDisplayId: target.id,
+          })})`,
+        );
+        const saved = await settings.webContents.executeJavaScript(
+          'window.senkomSettings.read()',
+        );
+        const originalDialog = dialog.showMessageBox;
+        dialog.showMessageBox = async () => ({
+          response: 1,
+          checkboxChecked: false,
+        });
+        try {
+          const applied = await settings.webContents.executeJavaScript(
+            `window.senkomSettings.apply(${JSON.stringify({
+              expectedRevision: saved.revision,
+              displayRevision: saved.displayRevision,
+              selectedDisplayId: target.id,
+            })})`,
+          );
+          assert.equal(applied.activeMode, 'dedicated');
+          assert.equal(window.isFullScreen(), true);
+          assert.equal(
+            screen.getDisplayMatching(window.getBounds()).id,
+            target.id,
+          );
+          assert.equal(
+            (
+              await window.webContents.executeJavaScript(
+                'window.senkomViewer.status()',
+              )
+            ).eligibility.eligible,
+            true,
+          );
+        } finally {
+          dialog.showMessageBox = originalDialog;
+        }
+        console.log(
+          'PASS Stage C persisted Dedicated restart: hidden, Recovery, fresh selection and Apply.',
+        );
+        app.exit(0);
+        return;
+      }
+      if (
+        ['stage-c-hardware', 'stage-c-disconnect'].includes(
+          process.env.SENKOM_SMOKE_SCENARIO,
+        )
+      ) {
+        const displays = screen.getAllDisplays();
+        assert.ok(displays.length >= 2, 'Second Windows display required');
+        const primary = screen.getPrimaryDisplay();
+        const target = displays.find((item) => item.id !== primary.id);
+        assert.ok(target);
+        for (let attempt = 0; attempt < 100 && !window.isVisible(); attempt++)
+          await new Promise((done) => setTimeout(done, 50));
+        assert.ok(window.isVisible());
+        const directBounds = window.getBounds();
+        const openRole = async (label, title) => {
+          displayMenu.items.find((item) => item.label === label).click();
+          for (let attempt = 0; attempt < 100; attempt++) {
+            const found = BrowserWindow.getAllWindows().find((item) =>
+              item.getTitle().includes(title),
+            );
+            if (
+              found &&
+              !found.webContents.isLoading() &&
+              found.webContents.getURL()
+            )
+              return found;
+            await new Promise((done) => setTimeout(done, 50));
+          }
+          throw new Error(`${title} unavailable`);
+        };
+        const settings = await openRole('Display Settings', 'Display Settings');
+        assert.equal(
+          await settings.webContents.executeJavaScript(
+            `window.senkomSettings.unlock(${JSON.stringify(process.env.SENKOM_SMOKE_PIN)})`,
+          ),
+          true,
+        );
+        const initial = await settings.webContents.executeJavaScript(
+          'window.senkomSettings.read()',
+        );
+        const selected = initial.displays.find((item) => item.id === target.id);
+        assert.ok(selected && !selected.primary);
+        const desired = {
+          version: 1,
+          mode: 'dedicated',
+          selectedByOperator: true,
+          target: {
+            lastSessionId: selected.id,
+            label: selected.label,
+            bounds: selected.bounds,
+            scaleFactor: selected.scaleFactor,
+            rotation: selected.rotation,
+          },
+        };
+        await settings.webContents.executeJavaScript(
+          `window.senkomSettings.save(${JSON.stringify({
+            expectedRevision: initial.revision,
+            config: desired,
+            displayRevision: initial.displayRevision,
+            selectedDisplayId: selected.id,
+          })})`,
+        );
+        const saved = await settings.webContents.executeJavaScript(
+          'window.senkomSettings.read()',
+        );
+        assert.equal(saved.activeMode, 'direct');
+        assert.equal(window.isFullScreen(), false);
+        assert.deepEqual(window.getBounds(), directBounds);
+        assert.ok(saved.revision !== initial.revision);
+        const originalDialog = dialog.showMessageBox;
+        dialog.showMessageBox = async (_owner, options) => {
+          assert.equal(options.defaultId, 0);
+          assert.equal(options.cancelId, 0);
+          return { response: 1, checkboxChecked: false };
+        };
+        try {
+          const applied = await settings.webContents.executeJavaScript(
+            `window.senkomSettings.apply(${JSON.stringify({
+              expectedRevision: saved.revision,
+              displayRevision: saved.displayRevision,
+              selectedDisplayId: selected.id,
+            })})`,
+          );
+          assert.equal(applied.status, 'applied');
+          assert.equal(applied.activeMode, 'dedicated');
+          assert.equal(window.isFullScreen(), true);
+          assert.equal(
+            screen.getDisplayMatching(window.getBounds()).id,
+            target.id,
+          );
+          assert.equal(
+            (
+              await window.webContents.executeJavaScript(
+                'window.senkomViewer.status()',
+              )
+            ).eligibility.eligible,
+            true,
+          );
+          if (process.env.SENKOM_SMOKE_SCENARIO === 'stage-c-disconnect') {
+            console.log('STAGE_C_READY_DISCONNECT');
+            const deadline = Date.now() + 120_000;
+            while (
+              Date.now() < deadline &&
+              screen.getAllDisplays().some((item) => item.id === target.id)
+            )
+              await new Promise((done) => setTimeout(done, 100));
+            assert.ok(
+              !screen.getAllDisplays().some((item) => item.id === target.id),
+              'Physical target removal absent',
+            );
+            for (
+              let attempt = 0;
+              attempt < 100 && window.isFullScreen();
+              attempt++
+            )
+              await new Promise((done) => setTimeout(done, 50));
+            for (
+              let attempt = 0;
+              attempt < 100 && window.isVisible();
+              attempt++
+            )
+              await new Promise((done) => setTimeout(done, 50));
+            const lost = await window.webContents.executeJavaScript(
+              'window.senkomViewer.status()',
+            );
+            assert.equal(lost.eligibility.eligible, false);
+            assert.equal(window.isVisible(), false);
+            assert.equal(window.isFullScreen(), false);
+            const recovery = await openRole(
+              'Display Recovery',
+              'Display Recovery',
+            );
+            assert.ok(recovery.isVisible());
+            console.log('STAGE_C_READY_RECONNECT');
+            const reconnectDeadline = Date.now() + 120_000;
+            while (
+              Date.now() < reconnectDeadline &&
+              screen.getAllDisplays().length < 2
+            )
+              await new Promise((done) => setTimeout(done, 100));
+            assert.ok(
+              screen.getAllDisplays().length >= 2,
+              'Physical target reconnect absent',
+            );
+            const still = await window.webContents.executeJavaScript(
+              'window.senkomViewer.status()',
+            );
+            assert.equal(
+              still.eligibility.eligible,
+              false,
+              'Dedicated auto-restored',
+            );
+            assert.equal(window.isVisible(), false, 'Viewer auto-restored');
+            assert.equal(
+              await settings.webContents.executeJavaScript(
+                `window.senkomSettings.unlock(${JSON.stringify(process.env.SENKOM_SMOKE_PIN)})`,
+              ),
+              true,
+            );
+            const fresh = await settings.webContents.executeJavaScript(
+              'window.senkomSettings.read()',
+            );
+            const currentTarget = fresh.displays.find((item) => !item.primary);
+            assert.ok(currentTarget);
+            const resaved = {
+              version: 1,
+              mode: 'dedicated',
+              selectedByOperator: true,
+              target: {
+                lastSessionId: currentTarget.id,
+                label: currentTarget.label,
+                bounds: currentTarget.bounds,
+                scaleFactor: currentTarget.scaleFactor,
+                rotation: currentTarget.rotation,
+              },
+            };
+            await settings.webContents.executeJavaScript(
+              `window.senkomSettings.save(${JSON.stringify({
+                expectedRevision: fresh.revision,
+                config: resaved,
+                displayRevision: fresh.displayRevision,
+                selectedDisplayId: currentTarget.id,
+              })})`,
+            );
+            const afterSave = await settings.webContents.executeJavaScript(
+              'window.senkomSettings.read()',
+            );
+            assert.equal(afterSave.activeMode, 'suspended');
+            const reapplied = await settings.webContents.executeJavaScript(
+              `window.senkomSettings.apply(${JSON.stringify({
+                expectedRevision: afterSave.revision,
+                displayRevision: afterSave.displayRevision,
+                selectedDisplayId: currentTarget.id,
+              })})`,
+            );
+            assert.equal(reapplied.activeMode, 'dedicated');
+            assert.equal(window.isFullScreen(), true);
+            assert.equal(
+              screen.getDisplayMatching(window.getBounds()).id,
+              currentTarget.id,
+            );
+            console.log(
+              'PASS Stage C physical disconnect/reconnect: revoke, Recovery, no auto-restore, fresh Apply.',
+            );
+            app.exit(0);
+            return;
+          }
+          const recovery = await openRole(
+            'Display Recovery',
+            'Display Recovery',
+          );
+          assert.equal(
+            await recovery.webContents.executeJavaScript(
+              `window.senkomRecovery.unlock(${JSON.stringify(process.env.SENKOM_SMOKE_PIN)})`,
+            ),
+            true,
+          );
+          const beforeRestore = await recovery.webContents.executeJavaScript(
+            'window.senkomRecovery.status()',
+          );
+          const dedicatedBounds = window.getBounds();
+          const generation = (
+            await window.webContents.executeJavaScript(
+              'window.senkomViewer.status()',
+            )
+          ).eligibility.generation;
+          await recovery.webContents.executeJavaScript(
+            `window.senkomRecovery.restoreDirect(${JSON.stringify({ expectedRevision: beforeRestore.revision })})`,
+          );
+          assert.equal(window.isFullScreen(), true);
+          assert.deepEqual(window.getBounds(), dedicatedBounds);
+          assert.equal(
+            (
+              await window.webContents.executeJavaScript(
+                'window.senkomViewer.status()',
+              )
+            ).eligibility.generation,
+            generation,
+          );
+          const direct = await settings.webContents.executeJavaScript(
+            'window.senkomSettings.read()',
+          );
+          assert.equal(direct.activeMode, 'dedicated');
+          assert.equal(direct.desired.mode, 'direct');
+          const directApplied = await settings.webContents.executeJavaScript(
+            `window.senkomSettings.apply(${JSON.stringify({ expectedRevision: direct.revision })})`,
+          );
+          assert.equal(directApplied.activeMode, 'direct');
+          assert.equal(window.isFullScreen(), false);
+          assert.equal(
+            (
+              await window.webContents.executeJavaScript(
+                'window.senkomViewer.status()',
+              )
+            ).eligibility.eligible,
+            true,
+          );
+        } finally {
+          dialog.showMessageBox = originalDialog;
+        }
+        await writeFile(
+          resolve(artifacts, 'stage-c-hardware.json'),
+          JSON.stringify(
+            {
+              displays: displays.map((item) => ({
+                id: item.id,
+                label: item.label,
+                bounds: item.bounds,
+                workArea: item.workArea,
+                scaleFactor: item.scaleFactor,
+                rotation: item.rotation,
+                displayFrequency: item.displayFrequency,
+              })),
+              primaryId: primary.id,
+              selectedId: target.id,
+              directBounds,
+              finalBounds: window.getBounds(),
+              finalFullScreen: window.isFullScreen(),
+            },
+            null,
+            2,
+          ),
+        );
+        console.log(
+          'PASS Stage C physical displays: Save, Apply Dedicated, restore desired Direct, Apply Direct.',
+        );
+        app.exit(0);
+        return;
+      }
       await verifyPhase1(window, artifacts);
       if (process.env.SENKOM_SMOKE_SCENARIO !== 'demo') {
         app.exit(0);
@@ -497,7 +1235,7 @@ app.once('browser-window-created', (_event, window) => {
         await settings.webContents.executeJavaScript(
           'Object.keys(window.senkomSettings)',
         ),
-        ['unlock', 'read', 'save', 'lock'],
+        ['unlock', 'read', 'save', 'apply', 'lock'],
       );
       assert.equal(
         await settings.webContents.executeJavaScript(
@@ -541,6 +1279,31 @@ app.once('browser-window-created', (_event, window) => {
       );
       assert.equal(settingsState.status, 'absent');
       assert.equal(settingsState.runtimeMode, 'direct');
+      assert.equal(settingsState.activeMode, 'direct');
+      assert.equal(
+        await window.webContents.executeJavaScript(
+          'typeof window.senkomEligibility?.onEligibilityChanged',
+        ),
+        'function',
+      );
+      await assert.rejects(
+        settings.webContents.executeJavaScript(
+          `window.senkomSettings.apply(${JSON.stringify({ expectedRevision: settingsState.revision })})`,
+        ),
+        /CONFIG_UNAVAILABLE/,
+      );
+      await assert.rejects(
+        window.webContents.executeJavaScript(
+          `window.__stageBProbe.invoke('settings:apply', ${JSON.stringify({ expectedRevision: settingsState.revision })})`,
+        ),
+        /IPC_REJECTED/,
+      );
+      await assert.rejects(
+        settings.webContents.executeJavaScript(
+          "window.__stageBProbe.invoke('settings:apply')",
+        ),
+        /IPC_REJECTED/,
+      );
       const configPath = join(
         process.env.SENKOM_SMOKE_APP_DATA,
         'SENKOM',
@@ -687,6 +1450,41 @@ app.once('browser-window-created', (_event, window) => {
       const startedState = await settings.webContents.executeJavaScript(
         'window.senkomSettings.read()',
       );
+      const beforeApplyBounds = window.getBounds();
+      const beforeApplyGeneration = (
+        await window.webContents.executeJavaScript(
+          'window.senkomViewer.status()',
+        )
+      ).eligibility.generation;
+      const originalApplyDialog = dialog.showMessageBox;
+      dialog.showMessageBox = async (_owner, options) => {
+        assert.equal(options.defaultId, 0);
+        assert.equal(options.cancelId, 0);
+        return { response: 0, checkboxChecked: false };
+      };
+      try {
+        await assert.rejects(
+          settings.webContents.executeJavaScript(
+            `window.senkomSettings.apply(${JSON.stringify({ expectedRevision: startedState.revision })})`,
+          ),
+          /CANCELLED/,
+        );
+      } finally {
+        dialog.showMessageBox = originalApplyDialog;
+      }
+      assert.deepEqual(window.getBounds(), beforeApplyBounds);
+      assert.equal(
+        (
+          await window.webContents.executeJavaScript(
+            'window.senkomViewer.status()',
+          )
+        ).eligibility.generation,
+        beforeApplyGeneration,
+      );
+      assert.deepEqual(JSON.parse(await readFile(configPath, 'utf8')), {
+        version: 1,
+        mode: 'direct',
+      });
       let enterRename;
       let releaseRename;
       const renameStarted = new Promise((done) => (enterRename = done));

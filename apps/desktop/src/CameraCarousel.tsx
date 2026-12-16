@@ -49,10 +49,16 @@ export function CameraCarousel({
   const [hidden, setHidden] = useState(document.hidden);
   const [selected, setSelected] = useState<Camera | null>(null);
   const visible = cameraPage(cameras, page, slots);
-  const focused = selected && cameras.includes(selected) ? selected : null;
+  const focused =
+    (!mapId || playback) && selected && cameras.includes(selected)
+      ? selected
+      : null;
   const shown = focused ? [focused] : visible.items;
   // ponytail: Visible page owns players; add prewarm only if measured startup requires it.
   const streaming = playback && mapId && !hidden;
+  useEffect(() => {
+    if (mapId && !playback) queueMicrotask(() => setSelected(null));
+  }, [mapId, playback]);
   useEffect(() => {
     const element = strip.current;
     if (!element) return;
@@ -77,6 +83,7 @@ export function CameraCarousel({
   }, []);
   useEffect(() => {
     if (
+      (mapId && !playback) ||
       paused ||
       hover ||
       focusInside ||
@@ -92,6 +99,8 @@ export function CameraCarousel({
     return () => clearInterval(timer);
   }, [
     paused,
+    playback,
+    mapId,
     hover,
     focusInside,
     focused,

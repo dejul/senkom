@@ -3,7 +3,6 @@ const assert = require('node:assert/strict');
 
 app.setPath('appData', process.env.SENKOM_DESKTOP_APP_DATA);
 app.once('browser-window-created', (_event, window) => {
-  window.show = () => undefined;
   window.webContents.setBackgroundThrottling(false);
   const deleteStatuses = [];
   const postStatuses = [];
@@ -16,6 +15,14 @@ app.once('browser-window-created', (_event, window) => {
   );
   window.webContents.once('did-finish-load', () => {
     void (async () => {
+      for (let attempt = 0; attempt < 100 && !window.isVisible(); attempt++)
+        await new Promise((done) => globalThis.setTimeout(done, 50));
+      assert.equal(window.isVisible(), true, 'Viewer must be visible');
+      const presentation = await window.webContents.executeJavaScript(
+        'window.senkomViewer.status().then(value => value.eligibility)',
+      );
+      assert.equal(presentation.eligible, true, 'Main must grant presentation');
+      assert.equal(presentation.activeMode, 'direct');
       const result = await window.webContents.executeJavaScript(`(async () => {
         const scenario = ${JSON.stringify(process.env.SENKOM_DESKTOP_SCENARIO || 'playing')};
         const readyDeadline = Date.now() + 10000;
@@ -140,6 +147,7 @@ app.once('browser-window-created', (_event, window) => {
       const autoPage = await window.webContents
         .executeJavaScript(`(async () => {
         const page = () => document.querySelector('.carousel-controls span')?.textContent.trim();
+        document.activeElement?.blur();
         const before = page();
         await new Promise(resolve => setTimeout(resolve, 3500));
         return { before, after: page() };
@@ -149,6 +157,27 @@ app.once('browser-window-created', (_event, window) => {
         autoPage.before,
         'Carousel did not resume paging',
       );
+      const postsBeforeHide = postStatuses.length;
+      window.hide();
+      const hidden = await window.webContents.executeJavaScript(`(async () => {
+        for (let attempt = 0; attempt < 50; attempt++) {
+          if (!(await window.senkomViewer.status()).eligibility.eligible &&
+              !document.querySelector('.camera-player')) break;
+          await new Promise(resolve => setTimeout(resolve, 50));
+        }
+        return { eligibility: (await window.senkomViewer.status()).eligibility,
+          playerCount: document.querySelectorAll('.camera-player').length };
+      })()`);
+      assert.equal(window.isVisible(), false);
+      assert.equal(hidden.eligibility.eligible, false);
+      assert.equal(hidden.playerCount, 0, 'Hidden Viewer retained player');
+      await assert.rejects(
+        window.webContents.executeJavaScript(
+          `window.senkomViewer.issuePlayback(${JSON.stringify(process.env.SENKOM_GATEWAY_MAP_ID || 'main')}, ${JSON.stringify(process.env.SENKOM_GATEWAY_CAMERA_ID)}, crypto.randomUUID())`,
+        ),
+        /Playback unavailable/,
+      );
+      assert.equal(postStatuses.length, postsBeforeHide);
       console.log(
         `PASS Electron ${result.width}x${result.height} readyState=${result.readyState} frames=${result.before}-${result.after} rendered=${result.callbacks} muted=${result.muted} focusFrames=${focus.beforeFrames}-${focus.afterFrames} focusPage=${focus.duringPage} restoredPage=${focus.restoredPage} autoPage=${autoPage.before}-${autoPage.after} whepDelete=${deleteStatuses.join(',')}`,
       );

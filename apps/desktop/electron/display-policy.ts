@@ -58,6 +58,16 @@ function sameMetadata(a: TargetHints, b: TargetHints): boolean {
   );
 }
 
+// Apply needs saved composite hints, never the previous Electron ID alone.
+export function matchesSavedTarget(
+  config: DisplayConfig,
+  selected: CurrentSessionSelection,
+): boolean {
+  return (
+    config.mode === 'dedicated' && sameMetadata(config.target, selected.target)
+  );
+}
+
 function validSnapshot(displays: DisplayInfo[], primaryId: number): boolean {
   return (
     Number.isSafeInteger(primaryId) &&
