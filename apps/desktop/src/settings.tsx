@@ -17,12 +17,17 @@ type SettingsState = {
   displays: Display[];
   displayRevision: string;
   targetStatus: string;
-  runtimeMode: 'direct';
+  activeMode: 'direct' | 'dedicated' | 'suspended';
+  activeTargetStatus: string;
+  transitionState: string;
+  recoveryReady: boolean;
+  eligibilityGeneration: number;
 };
 type Bridge = {
   unlock(pin: string): Promise<boolean>;
   read(): Promise<SettingsState>;
   save(value: unknown): Promise<unknown>;
+  apply(value: unknown): Promise<unknown>;
   lock(): Promise<unknown>;
 };
 const bridge = (window as unknown as { senkomSettings: Bridge }).senkomSettings;
@@ -105,12 +110,37 @@ function Settings() {
       }
     }
   };
+  const apply = async () => {
+    if (!state?.revision || state.status !== 'valid') return;
+    try {
+      await bridge.apply(
+        state.desired?.mode === 'dedicated'
+          ? {
+              expectedRevision: state.revision,
+              displayRevision: state.displayRevision,
+              selectedDisplayId: selected,
+            }
+          : { expectedRevision: state.revision },
+      );
+      await refresh();
+      setMessage('Tampilan aktif telah diterapkan dan diverifikasi.');
+    } catch {
+      setMessage(
+        'Apply dibatalkan atau gagal. Muat ulang status dan periksa Recovery.',
+      );
+      try {
+        await refresh();
+      } catch {
+        setAuthorized(false);
+      }
+    }
+  };
   return (
     <main>
       <h1>Display Settings</h1>
       <p>
-        Konfigurasi tersimpan mengatur pilihan mendatang. Tampilan aktif tetap
-        Direct.
+        Simpan mengubah konfigurasi yang diinginkan. Apply mengubah tampilan
+        aktif setelah konfirmasi sistem.
       </p>
       {!authorized ? (
         <form onSubmit={(event) => void unlock(event)}>
@@ -130,6 +160,12 @@ function Settings() {
           <p>
             Status: {state?.status ?? 'memuat'}; target:{' '}
             {state?.targetStatus ?? '-'}
+          </p>
+          <p>
+            Aktif: {state?.activeMode ?? '-'}; target aktif:{' '}
+            {state?.activeTargetStatus ?? '-'}; transisi:{' '}
+            {state?.transitionState ?? '-'}; Recovery:{' '}
+            {state?.recoveryReady ? 'siap' : 'tidak siap'}.
           </p>
           <button onClick={() => void refresh()}>Muat ulang</button>
           <button
@@ -189,6 +225,17 @@ function Settings() {
             onClick={() => void save()}
           >
             Simpan
+          </button>
+          <button
+            disabled={
+              !state?.revision ||
+              state.status !== 'valid' ||
+              (state.desired?.mode === 'dedicated' &&
+                (selected === null || !state.recoveryReady))
+            }
+            onClick={() => void apply()}
+          >
+            Terapkan konfigurasi tersimpan
           </button>
         </>
       )}

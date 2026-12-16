@@ -1,6 +1,11 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { DesktopBridge } from '@senkom/shared-types';
-import type { SnapshotState, ViewerBridge } from '@senkom/shared-types/viewer';
+import type {
+  EligibilityBridge,
+  PresentationEligibility,
+  SnapshotState,
+  ViewerBridge,
+} from '@senkom/shared-types/viewer';
 
 const bridge: DesktopBridge = Object.freeze({
   getInfo: () => ipcRenderer.invoke('foundation:info'),
@@ -36,3 +41,18 @@ const viewer: ViewerBridge = Object.freeze({
   quitAdmin: () => ipcRenderer.invoke('viewer:quit'),
 });
 contextBridge.exposeInMainWorld('senkomViewer', viewer);
+
+const eligibility: EligibilityBridge = Object.freeze({
+  onEligibilityChanged: (
+    callback: (value: PresentationEligibility) => void,
+  ) => {
+    const listener = (
+      _event: Electron.IpcRendererEvent,
+      value: PresentationEligibility,
+    ) => callback(value);
+    ipcRenderer.on('viewer:eligibility-changed', listener);
+    return () =>
+      ipcRenderer.removeListener('viewer:eligibility-changed', listener);
+  },
+});
+contextBridge.exposeInMainWorld('senkomEligibility', eligibility);

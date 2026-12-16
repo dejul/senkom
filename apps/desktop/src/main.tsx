@@ -1,4 +1,4 @@
-import { StrictMode, useEffect, useState } from 'react';
+import { StrictMode, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { DesktopBridge } from '@senkom/shared-types';
 import type {
@@ -6,6 +6,8 @@ import type {
   ViewerBridge,
   SnapshotState,
   ViewerStatus,
+  PresentationEligibility,
+  EligibilityBridge,
 } from '@senkom/shared-types/viewer';
 import { MapCanvas } from './MapCanvas';
 import { CameraCarousel } from './CameraCarousel';
@@ -18,6 +20,7 @@ declare global {
   interface Window {
     senkom: DesktopBridge;
     senkomViewer: ViewerBridge;
+    senkomEligibility: EligibilityBridge;
   }
 }
 
@@ -30,6 +33,19 @@ function App() {
   const [selection, setSelection] = useState<Selection>(null);
   const [admin, setAdmin] = useState(false);
   const [clock, setClock] = useState(new Date());
+  const [eligibility, setEligibility] =
+    useState<PresentationEligibility | null>(null);
+  const eligibilityGeneration = useRef(-1);
+  const acceptEligibility = (next: PresentationEligibility) => {
+    if (
+      typeof next?.eligible !== 'boolean' ||
+      !Number.isSafeInteger(next.generation) ||
+      next.generation <= eligibilityGeneration.current
+    )
+      return;
+    eligibilityGeneration.current = next.generation;
+    setEligibility(next);
+  };
   const ready = Boolean(map?.snapshot);
   useEffect(() => {
     let active = true;
@@ -40,6 +56,7 @@ function App() {
           setBootstrap(value);
           setMap(value.map);
           setStatus(value);
+          acceptEligibility(value.eligibility);
         }
       })
       .catch(() => {
@@ -50,7 +67,10 @@ function App() {
       void window.senkomViewer
         .status()
         .then((value) => {
-          if (active) setStatus(value);
+          if (active) {
+            setStatus(value);
+            acceptEligibility(value.eligibility);
+          }
         })
         .catch(() => {
           if (active) setError('Status desktop tidak tersedia.');
@@ -64,12 +84,17 @@ function App() {
       setMap(next);
       setSelection(null);
     });
+    const unsubscribeEligibility =
+      window.senkomEligibility?.onEligibilityChanged((next) => {
+        if (active) acceptEligibility(next);
+      });
     return () => {
       active = false;
       clearInterval(timer);
       clearInterval(clockTimer);
       unsubscribe?.();
       unsubscribeMap?.();
+      unsubscribeEligibility?.();
     };
   }, []);
   useEffect(() => {
@@ -241,7 +266,9 @@ function App() {
               : undefined
           }
           playback={
-            map?.source === 'published' && current?.sync?.state === 'online'
+            map?.source === 'published' &&
+            current?.sync?.state === 'online' &&
+            eligibility?.eligible === true
           }
         />
       ) : (

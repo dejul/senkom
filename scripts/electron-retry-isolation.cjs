@@ -3,7 +3,6 @@ const assert = require('node:assert/strict');
 
 app.setPath('appData', process.env.SENKOM_DESKTOP_APP_DATA);
 app.once('browser-window-created', (_event, window) => {
-  window.show = () => undefined;
   window.webContents.setBackgroundThrottling(false);
   const posts = [];
   window.webContents.session.webRequest.onCompleted(
@@ -14,6 +13,14 @@ app.once('browser-window-created', (_event, window) => {
   );
   window.webContents.once('did-finish-load', () => {
     void (async () => {
+      for (let attempt = 0; attempt < 100 && !window.isVisible(); attempt++)
+        await new Promise((done) => globalThis.setTimeout(done, 50));
+      assert.equal(window.isVisible(), true, 'Viewer must be visible');
+      const presentation = await window.webContents.executeJavaScript(
+        'window.senkomViewer.status().then(value => value.eligibility)',
+      );
+      assert.equal(presentation.eligible, true, 'Main must grant presentation');
+      assert.equal(presentation.activeMode, 'direct');
       const result = await window.webContents.executeJavaScript(`(async () => {
         const deadline = Date.now() + 15000;
         let refresh;
@@ -100,6 +107,22 @@ app.once('browser-window-created', (_event, window) => {
       assert.match(result.statusB, /LANGSUNG/);
       assert.equal(posts.filter((url) => url.includes('/lab/whep')).length, 1);
       assert.ok(posts.filter((url) => url.includes('/lab-b/whep')).length >= 1);
+      const postsBeforeHide = posts.length;
+      window.hide();
+      const hidden = await window.webContents.executeJavaScript(`(async () => {
+        for (let attempt = 0; attempt < 50; attempt++) {
+          if (!(await window.senkomViewer.status()).eligibility.eligible &&
+              !document.querySelector('.camera-player')) break;
+          await new Promise(resolve => setTimeout(resolve, 50));
+        }
+        return { eligibility: (await window.senkomViewer.status()).eligibility,
+          playerCount: document.querySelectorAll('.camera-player').length };
+      })()`);
+      assert.equal(window.isVisible(), false);
+      assert.equal(hidden.eligibility.eligible, false);
+      assert.equal(hidden.playerCount, 0);
+      await new Promise((done) => globalThis.setTimeout(done, 1200));
+      assert.equal(posts.length, postsBeforeHide, 'Retry continued after hide');
       console.log(
         'PASS Electron retry-isolation A frames=' +
           result.framesA +

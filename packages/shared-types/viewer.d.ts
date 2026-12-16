@@ -44,6 +44,17 @@ export interface PerformanceSample {
   startupMs: number | null;
   rendererFailures: number;
 }
+export interface PresentationEligibility {
+  eligible: boolean;
+  generation: number;
+  activeMode: 'direct' | 'dedicated' | 'suspended';
+  reason: string;
+}
+export interface EligibilityBridge {
+  onEligibilityChanged(
+    callback: (value: PresentationEligibility) => void,
+  ): () => void;
+}
 export interface ViewerStatus {
   display: DisplayPlan;
   performance: PerformanceSample | null;
@@ -52,6 +63,7 @@ export interface ViewerStatus {
     state: 'online' | 'stale' | 'offline';
     lastSyncAt: string | null;
   } | null;
+  eligibility: PresentationEligibility;
 }
 export interface ViewerBootstrap extends ViewerStatus {
   phase: 1;

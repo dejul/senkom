@@ -3,6 +3,7 @@ import type { DisplayInfo } from '@senkom/shared-types/viewer';
 import type { DisplayConfig } from '../apps/desktop/electron/display-config';
 import {
   deploymentIntent,
+  matchesSavedTarget,
   recordCurrentSessionSelection,
   resolveDedicatedTarget,
 } from '../apps/desktop/electron/display-policy';
@@ -62,6 +63,23 @@ describe('deployment intent', () => {
 });
 
 describe('dedicated target resolution', () => {
+  it('requires saved composite hints at Apply even when Electron ID matches', () => {
+    const current = recordCurrentSessionSelection(2, [primary, target], 1)!;
+    expect(matchesSavedTarget(config, current)).toBe(true);
+    for (const changed of [
+      { ...target, label: 'Changed' },
+      { ...target, bounds: { ...target.bounds, x: -2000 } },
+      { ...target, scaleFactor: 1 },
+      { ...target, rotation: 90 },
+    ]) {
+      const selection = recordCurrentSessionSelection(
+        2,
+        [primary, changed],
+        1,
+      )!;
+      expect(matchesSavedTarget(config, selection)).toBe(false);
+    }
+  });
   it('requires confirmation even when persisted ID and metadata match exactly', () => {
     expect(resolveDedicatedTarget(config, [primary, target], 1)).toEqual({
       status: 'confirmation_required',

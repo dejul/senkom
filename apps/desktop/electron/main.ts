@@ -12,6 +12,7 @@ import {
   Tray,
 } from 'electron';
 import { createHash } from 'node:crypto';
+import { once } from 'node:events';
 import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -20,6 +21,7 @@ import type {
   Diagnostics,
   DisplayInfo,
   PerformanceSample,
+  PresentationEligibility,
   ViewerBootstrap,
   SnapshotState,
   ViewerStatus,
@@ -46,6 +48,7 @@ import {
 import type { ConfigRead, DisplayConfig } from './display-config';
 import {
   deploymentIntent,
+  matchesSavedTarget,
   recordCurrentSessionSelection,
   resolveDedicatedTarget,
 } from './display-policy';
@@ -269,6 +272,68 @@ if (!app.requestSingleInstanceLock()) {
           screen.getPrimaryDisplay().id,
         );
       let display = detect();
+      const boundsNear = (
+        actual: Electron.Rectangle,
+        expected: Electron.Rectangle,
+      ) =>
+        (['x', 'y', 'width', 'height'] as const).every(
+          (key) => Math.abs(actual[key] - expected[key]) <= 2,
+        );
+      const setDirectBounds = (target: Electron.Rectangle) => {
+        if (!window || window.isDestroyed()) return;
+        const current = window.getBounds();
+        if (
+          current.x === target.x &&
+          current.y === target.y &&
+          current.width === target.width &&
+          current.height === target.height
+        )
+          return;
+        window.setBounds(target);
+        const actual = window.getBounds();
+        if (actual.width !== target.width || actual.height !== target.height)
+          window.setBounds({
+            ...target,
+            width: target.width * 2 - actual.width,
+            height: target.height * 2 - actual.height,
+          });
+      };
+      const initialConfig = await configState(directory);
+      const initialIntent = deploymentIntent(initialConfig.read);
+      type RuntimeState =
+        'direct' | 'suspended' | 'placing' | 'dedicated' | 'recovering';
+      let runtime: RuntimeState =
+        initialIntent.mode === 'direct' ? 'direct' : 'suspended';
+      let activeTargetId: number | null = null;
+      let runtimeReason = runtime === 'direct' ? 'ready' : 'apply_required';
+      let transitionEpoch = 0;
+      let eligibility: PresentationEligibility = {
+        eligible: false,
+        generation: 0,
+        activeMode: 'suspended',
+        reason: 'startup',
+      };
+      const playbackRequests = new Map<string, AbortController>();
+      const publishEligibility = (eligible: boolean, reason: string) => {
+        for (const controller of playbackRequests.values())
+          if (!eligible) controller.abort();
+        eligibility = {
+          eligible,
+          generation: eligibility.generation + 1,
+          activeMode: eligible
+            ? runtime === 'dedicated'
+              ? 'dedicated'
+              : 'direct'
+            : 'suspended',
+          reason,
+        };
+        if (
+          window &&
+          !window.isDestroyed() &&
+          !window.webContents.isLoadingMainFrame()
+        )
+          window.webContents.send('viewer:eligibility-changed', eligibility);
+      };
       let sample: PerformanceSample | null = null;
       let startupMs: number | null = null;
       let fps: number | null = null;
@@ -286,6 +351,7 @@ if (!app.requestSingleInstanceLock()) {
         performance: sample,
         adminConfigured: admin.configured,
         sync,
+        eligibility,
       });
 
       session.defaultSession.setPermissionRequestHandler(
@@ -315,10 +381,9 @@ if (!app.requestSingleInstanceLock()) {
       window = new BrowserWindow({
         ...display.bounds,
         frame: false,
-        thickFrame: false,
         hasShadow: false,
         show: false,
-        resizable: false,
+        resizable: true,
         movable: false,
         title: 'SENKOM - DEMO / Phase 1',
         backgroundColor: '#101c2b',
@@ -334,11 +399,46 @@ if (!app.requestSingleInstanceLock()) {
         },
       });
       window.removeMenu();
+      setDirectBounds(display.bounds);
+      window.on('resize', () => {
+        if (runtime === 'direct' && window?.isVisible())
+          setDirectBounds(display.bounds);
+      });
+      window.on('will-resize', (event) => {
+        if (runtime === 'direct') event.preventDefault();
+      });
       window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
       window.webContents.on('will-navigate', (event) => event.preventDefault());
       window.webContents.on('did-start-navigation', () => {
         viewerDocument++;
+        publishEligibility(false, 'viewer_navigation');
         admin.lock('viewer');
+      });
+      window.webContents.on('did-finish-load', () => {
+        if (
+          runtime === 'direct' &&
+          window &&
+          !window.isDestroyed() &&
+          !window.isVisible()
+        ) {
+          window.show();
+          setDirectBounds(display.bounds);
+        }
+        if (
+          runtime === 'direct' &&
+          window &&
+          !window.isDestroyed() &&
+          window.isVisible() &&
+          !window.isFullScreen() &&
+          boundsNear(window.getBounds(), display.bounds)
+        )
+          publishEligibility(true, 'ready');
+        else if (
+          runtime === 'dedicated' &&
+          activeTargetId !== null &&
+          verifyTarget(activeTargetId)
+        )
+          publishEligibility(true, 'ready');
       });
       window.webContents.on('will-attach-webview', (event) =>
         event.preventDefault(),
@@ -360,7 +460,9 @@ if (!app.requestSingleInstanceLock()) {
           window?.webContents.send('viewer:admin-prompt');
         }
       });
+      window.on('hide', () => publishEligibility(false, 'viewer_hidden'));
       window.webContents.on('render-process-gone', (_event, details) => {
+        publishEligibility(false, 'viewer_failed');
         failures++;
         if (sample) sample.rendererFailures = failures;
         admin.lock();
@@ -463,9 +565,12 @@ if (!app.requestSingleInstanceLock()) {
         }
       };
       handle('viewer:refresh-published', 0, refreshPublished);
-      const playbackRequests = new Map<string, AbortController>();
       handle('viewer:issue-playback', 3, async (mapId, cameraId, requestId) => {
+        const document = viewerDocument;
+        const generation = eligibility.generation;
         if (
+          !eligibility.eligible ||
+          !window?.isVisible() ||
           !api.origin ||
           sync?.state !== 'online' ||
           map.source !== 'published' ||
@@ -485,15 +590,29 @@ if (!app.requestSingleInstanceLock()) {
         playbackRequests.set(requestId, controller);
         try {
           const token = await readViewerToken(directory, safeStorage);
-          if (!token || controller.signal.aborted)
+          if (
+            !token ||
+            controller.signal.aborted ||
+            !eligibility.eligible ||
+            eligibility.generation !== generation ||
+            viewerDocument !== document
+          )
             throw new Error('Playback unavailable');
-          return await issuePlaybackSession(
+          const result = await issuePlaybackSession(
             api.origin,
             token,
             mapId,
             cameraId,
             controller.signal,
           );
+          if (
+            controller.signal.aborted ||
+            !eligibility.eligible ||
+            eligibility.generation !== generation ||
+            viewerDocument !== document
+          )
+            throw new Error('Playback unavailable');
+          return result;
         } finally {
           playbackRequests.delete(requestId);
         }
@@ -615,6 +734,8 @@ if (!app.requestSingleInstanceLock()) {
         });
         created.webContents.on('render-process-gone', () => {
           failedRoles[role] = true;
+          if (role === 'recovery' && runtime === 'dedicated')
+            suspend('recovery_failed');
           documents[role]++;
           admin.lock(role);
           logger.write(`${role}-renderer-stopped`);
@@ -623,10 +744,14 @@ if (!app.requestSingleInstanceLock()) {
           failedRoles[role] = false;
         });
         created.webContents.on('destroyed', () => {
+          if (role === 'recovery' && runtime === 'dedicated')
+            suspend('recovery_closed');
           documents[role]++;
           admin.lock(role);
         });
         created.on('closed', () => {
+          if (role === 'recovery' && runtime === 'dedicated')
+            suspend('recovery_closed');
           documents[role]++;
           admin.lock(role);
           if (roleWindows[role] === created) roleWindows[role] = null;
@@ -654,6 +779,91 @@ if (!app.requestSingleInstanceLock()) {
           return;
         }
         roleWindow(role);
+      };
+      const recoveryReady = () =>
+        Boolean(
+          admin.configured &&
+          tray &&
+          !tray.isDestroyed() &&
+          roleWindows.recovery &&
+          !roleWindows.recovery.isDestroyed() &&
+          !failedRoles.recovery &&
+          roleWindows.recovery.webContents.getURL() === recoveryUrl &&
+          roleWindows.settings &&
+          !roleWindows.settings.isDestroyed() &&
+          !failedRoles.settings,
+        );
+      const waitForWindow = async (check: () => boolean) => {
+        const deadline = Date.now() + 5000;
+        while (Date.now() < deadline) {
+          if (check()) return;
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+        throw new Error('TRANSITION_FAILED');
+      };
+      const verifyTarget = (id: number) => {
+        const current = currentDisplays();
+        const target = current?.displays.find((item) => item.id === id);
+        if (
+          !current ||
+          current.primaryId === id ||
+          !target ||
+          !window ||
+          window.isDestroyed() ||
+          !window.isVisible() ||
+          !window.isFullScreen() ||
+          !recoveryReady()
+        )
+          return false;
+        const bounds = window.getBounds();
+        return (
+          screen.getDisplayMatching(bounds).id === id &&
+          JSON.stringify(bounds) === JSON.stringify(target.bounds)
+        );
+      };
+      const suspend = (reason: string) => {
+        const epoch = ++transitionEpoch;
+        runtime = 'recovering';
+        runtimeReason = reason;
+        publishEligibility(false, reason);
+        activeTargetId = null;
+        if (tray && !tray.isDestroyed())
+          queueMicrotask(() => showRole('recovery'));
+        else {
+          exiting = true;
+          void logger.flush().finally(() => app.exit(1));
+        }
+        void (async () => {
+          try {
+            if (window && !window.isDestroyed()) {
+              window.setOpacity(0);
+              if (window.isFullScreen()) {
+                const left = once(window, 'leave-full-screen', {
+                  signal: AbortSignal.timeout(5000),
+                });
+                window.setFullScreen(false);
+                await left;
+              }
+              await waitForWindow(
+                () => !window || window.isDestroyed() || !window.isFullScreen(),
+              );
+              await new Promise((resolve) => setTimeout(resolve, 300));
+              if (epoch !== transitionEpoch) return;
+              window.hide();
+              await waitForWindow(
+                () => !window || window.isDestroyed() || !window.isVisible(),
+              );
+              if (window && !window.isDestroyed()) window.setOpacity(1);
+            }
+            if (epoch !== transitionEpoch) return;
+            runtime = 'suspended';
+            logger.write('display-suspended', { reason });
+          } catch {
+            logger.write('display-recovery-timeout');
+            exiting = true;
+            void logger.flush().finally(() => app.exit(1));
+          }
+        })();
       };
       const trustedRole = (
         role: Role,
@@ -741,15 +951,35 @@ if (!app.requestSingleInstanceLock()) {
                   current.primaryId,
                 ).status
               : intent.mode,
-          runtimeMode: 'direct' as const,
+          activeMode:
+            runtime === 'direct' || runtime === 'dedicated'
+              ? runtime
+              : 'suspended',
+          activeTargetStatus:
+            activeTargetId === null
+              ? 'none'
+              : current.displays.some((item) => item.id === activeTargetId)
+                ? 'present'
+                : 'missing',
+          transitionState: runtime,
+          recoveryReady: recoveryReady(),
+          eligibilityGeneration: eligibility.generation,
+          runtimeMode:
+            runtime === 'direct' || runtime === 'dedicated'
+              ? runtime
+              : 'suspended',
         };
       };
+      let transitionDone: Promise<void> = Promise.resolve();
       let writeQueue: Promise<void> = Promise.resolve();
       let waitingWrites = 0;
       const serialize = <T>(task: () => Promise<T>): Promise<T> => {
         if (waitingWrites >= 8) throw new Error('CONFIG_UNAVAILABLE');
         waitingWrites++;
-        const result = writeQueue.then(task, task);
+        const result = writeQueue.then(async () => {
+          await transitionDone;
+          return task();
+        });
         writeQueue = result.then(
           () => {
             waitingWrites--;
@@ -801,6 +1031,232 @@ if (!app.requestSingleInstanceLock()) {
         requireRole('settings', owner, document);
         return result;
       });
+      roleHandle(
+        'settings',
+        'settings:apply',
+        1,
+        async (owner, document, input) => {
+          requireRole('settings', owner, document);
+          const before = await configState(directory);
+          requireRole('settings', owner, document);
+          if (before.read.status !== 'valid' || !before.revision)
+            throw new Error('CONFIG_UNAVAILABLE');
+          const desiredConfig = before.read.config;
+          const dedicated = desiredConfig.mode === 'dedicated';
+          if (
+            !exact(
+              input,
+              dedicated
+                ? ['expectedRevision', 'displayRevision', 'selectedDisplayId']
+                : ['expectedRevision'],
+            ) ||
+            !revisionInput(input.expectedRevision) ||
+            (dedicated &&
+              (!revisionInput(input.displayRevision) ||
+                !Number.isSafeInteger(input.selectedDisplayId)))
+          )
+            throw new Error('INVALID_INPUT');
+          if (input.expectedRevision !== before.revision)
+            throw new Error('STALE_CONFIGURATION');
+          const selectedId = dedicated
+            ? (input.selectedDisplayId as number)
+            : null;
+          const preflight = () => {
+            const current = currentDisplays();
+            if (!current) throw new Error('STALE_DISPLAY');
+            if (dedicated) {
+              if (current.revision !== input.displayRevision)
+                throw new Error('STALE_DISPLAY');
+              const selection = recordCurrentSessionSelection(
+                selectedId!,
+                current.displays,
+                current.primaryId,
+              );
+              if (
+                !selection ||
+                !matchesSavedTarget(desiredConfig, selection) ||
+                resolveDedicatedTarget(
+                  desiredConfig,
+                  current.displays,
+                  current.primaryId,
+                  selection,
+                ).status !== 'current_session_candidate'
+              )
+                throw new Error('STALE_DISPLAY');
+            }
+            return current;
+          };
+          preflight();
+          if (runtime === 'placing' || runtime === 'recovering')
+            throw new Error('TRANSITION_STALE');
+          if (dedicated) {
+            if (!tray || tray.isDestroyed() || !admin.configured)
+              throw new Error('RECOVERY_UNAVAILABLE');
+            showRole('recovery');
+            await waitForWindow(recoveryReady).catch(() => {
+              throw new Error('RECOVERY_UNAVAILABLE');
+            });
+            requireRole('settings', owner, document);
+          }
+          const epoch = transitionEpoch;
+          const choice = await dialog.showMessageBox(roleWindows.settings!, {
+            type: 'warning',
+            title: 'Terapkan konfigurasi display',
+            message: dedicated
+              ? 'Terapkan Dedicated pada display terpilih?'
+              : 'Terapkan Direct?',
+            detail: `Aktif: ${runtime}. Diinginkan: ${desiredConfig.mode}.`,
+            buttons: ['Batal', 'Terapkan'],
+            defaultId: 0,
+            cancelId: 0,
+            noLink: true,
+          });
+          requireRole('settings', owner, document);
+          if (choice.response !== 1) throw new Error('CANCELLED');
+          if (epoch !== transitionEpoch) throw new Error('TRANSITION_STALE');
+          await writeQueue;
+          requireRole('settings', owner, document);
+          if (epoch !== transitionEpoch) throw new Error('TRANSITION_STALE');
+          if ((await configState(directory)).revision !== before.revision)
+            throw new Error('STALE_CONFIGURATION');
+          requireRole('settings', owner, document);
+          const current = preflight();
+          const activeEpoch = ++transitionEpoch;
+          runtime = 'placing';
+          runtimeReason = 'placing';
+          publishEligibility(false, 'placing');
+          const check = () => {
+            requireRole('settings', owner, document);
+            if (transitionEpoch !== activeEpoch || exiting)
+              throw new Error('TRANSITION_STALE');
+            const next = currentDisplays();
+            if (!next || next.revision !== current.revision)
+              throw new Error('STALE_DISPLAY');
+          };
+          const transition = (async () => {
+            try {
+              if (!window || window.isDestroyed())
+                throw new Error('TRANSITION_FAILED');
+              window.hide();
+              if (window.isFullScreen()) {
+                logger.write('display-transition-step', {
+                  step: 'leave_fullscreen',
+                });
+                const left = once(window, 'leave-full-screen', {
+                  signal: AbortSignal.timeout(5000),
+                });
+                window.setFullScreen(false);
+                await left;
+                await waitForWindow(
+                  () =>
+                    !!window && !window.isDestroyed() && !window.isFullScreen(),
+                );
+                await new Promise((resolve) => setTimeout(resolve, 300));
+                check();
+              }
+              if (dedicated) {
+                const target = current.displays.find(
+                  (item) => item.id === selectedId,
+                );
+                if (!target) throw new Error('STALE_DISPLAY');
+                window.setBounds(target.bounds);
+                logger.write('display-transition-step', {
+                  step: 'target_bounds',
+                });
+                await waitForWindow(
+                  () =>
+                    !!window &&
+                    !window.isDestroyed() &&
+                    screen.getDisplayMatching(window.getBounds()).id ===
+                      selectedId,
+                );
+                check();
+                window.setOpacity(0);
+                window.show();
+                window.setBounds(target.bounds);
+                await waitForWindow(
+                  () =>
+                    !!window &&
+                    !window.isDestroyed() &&
+                    screen.getDisplayMatching(window.getBounds()).id ===
+                      selectedId,
+                );
+                window.setResizable(true);
+                const entered = once(window, 'enter-full-screen', {
+                  signal: AbortSignal.timeout(5000),
+                });
+                window.setFullScreen(true);
+                await entered;
+                logger.write('display-transition-step', {
+                  step: 'enter_fullscreen',
+                });
+                await waitForWindow(() => verifyTarget(selectedId!));
+                check();
+                window.setOpacity(1);
+                activeTargetId = selectedId;
+                runtime = 'dedicated';
+              } else {
+                const planned = detect();
+                window.setMovable(true);
+                window.setResizable(true);
+                window.setOpacity(0);
+                window.show();
+                setDirectBounds(planned.bounds);
+                logger.write('display-transition-step', {
+                  step: 'direct_bounds',
+                });
+                await waitForWindow(
+                  () =>
+                    !!window &&
+                    !window.isDestroyed() &&
+                    window.isVisible() &&
+                    !window.isFullScreen() &&
+                    boundsNear(window.getBounds(), planned.bounds),
+                );
+                check();
+                window.setMovable(false);
+                if (!boundsNear(window.getBounds(), planned.bounds))
+                  throw new Error('TRANSITION_FAILED');
+                window.setOpacity(1);
+                display = planned;
+                activeTargetId = null;
+                runtime = 'direct';
+              }
+              runtimeReason = 'ready';
+              publishEligibility(true, 'ready');
+              logger.write('display-applied', { mode: runtime });
+              return {
+                status: 'applied' as const,
+                activeMode: runtime,
+                generation: eligibility.generation,
+              };
+            } catch (error) {
+              if (window && !window.isDestroyed())
+                logger.write('display-transition-failed', {
+                  fullscreen: window.isFullScreen(),
+                  visible: window.isVisible(),
+                  resizable: window.isResizable(),
+                  maximized: window.isMaximized(),
+                  minimized: window.isMinimized(),
+                  plannedBounds: detect().bounds,
+                  contentBounds: window.getContentBounds(),
+                  bounds: window.getBounds(),
+                  matchedId: screen.getDisplayMatching(window.getBounds()).id,
+                  targetId: selectedId,
+                  recoveryReady: recoveryReady(),
+                });
+              suspend('transition_failed');
+              await logger.flush();
+              throw error;
+            }
+          })();
+          transitionDone = transition.then(
+            () => undefined,
+            () => undefined,
+          );
+          return transition;
+        },
+      );
       roleHandle('settings', 'settings:save', 1, (owner, document, input) => {
         requireRole('settings', owner, document);
         const request = saveRequest(input);
@@ -859,6 +1315,13 @@ if (!app.requestSingleInstanceLock()) {
         return {
           status: state.read.status,
           revision: state.revision,
+          activeMode:
+            runtime === 'direct' || runtime === 'dedicated'
+              ? runtime
+              : 'suspended',
+          reason: runtimeReason,
+          recoveryReady: recoveryReady(),
+          nextAction: runtime === 'suspended' ? 'open_settings_apply' : 'none',
           targetStatus:
             intent.mode === 'dedicated'
               ? current
@@ -944,14 +1407,24 @@ if (!app.requestSingleInstanceLock()) {
         logger.write('display-tray-unavailable');
       }
 
+      if (runtime !== 'direct') {
+        if (tray && !tray.isDestroyed()) showRole('recovery');
+        else {
+          exiting = true;
+          void logger.flush().finally(() => app.exit(1));
+        }
+      }
+
       const reflow = () => {
+        if (runtime === 'dedicated' || runtime === 'placing')
+          suspend('topology_changed');
         clearTimeout(reflowTimer);
         reflowTimer = setTimeout(() => {
           try {
             display = detect();
-            if (window && !window.isDestroyed()) {
+            if (runtime === 'direct' && window && !window.isDestroyed()) {
               if (window.isMinimized()) window.restore();
-              window.setBounds(display.bounds);
+              setDirectBounds(display.bounds);
             }
             logger.write('display-changed', { display });
           } catch {
@@ -991,7 +1464,13 @@ if (!app.requestSingleInstanceLock()) {
         adminConfigured: admin.configured,
         phase: 1,
       });
-      window.once('ready-to-show', () => window?.show());
+      window.once('ready-to-show', () => {
+        if (runtime === 'direct' && window && !window.isDestroyed()) {
+          window.show();
+          setDirectBounds(display.bounds);
+          if (window.isVisible()) publishEligibility(true, 'ready');
+        }
+      });
       window.on('closed', () => {
         stopSync();
         window = null;

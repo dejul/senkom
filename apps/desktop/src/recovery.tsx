@@ -6,6 +6,10 @@ type RecoveryState = {
   status: string;
   revision?: string;
   targetStatus: string;
+  activeMode: string;
+  reason: string;
+  recoveryReady: boolean;
+  nextAction: string;
 };
 type Bridge = {
   unlock(pin: string): Promise<boolean>;
@@ -81,6 +85,10 @@ function Recovery() {
           <p>
             Status: {state?.status ?? 'memuat'}; target:{' '}
             {state?.targetStatus ?? '-'}
+          </p>
+          <p>
+            Aktif: {state?.activeMode ?? '-'}; alasan: {state?.reason ?? '-'};
+            Recovery: {state?.recoveryReady ? 'siap' : 'tidak siap'}.
           </p>
           <button onClick={() => void refresh()}>Muat ulang</button>
           <button onClick={() => void bridge.openSettings()}>
